@@ -4,21 +4,25 @@ module PersonalizedFeed
   class Interest < ActiveRecord::Base
     self.table_name = "personalized_feed_interests"
 
-    enum :kind, { semantic: 0, staff: 1, group: 2 }, prefix: true
+    enum :status, { active: 0, paused: 1 }
 
+    has_many :terms, class_name: "PersonalizedFeed::InterestTerm", dependent: :delete_all
     has_many :user_interests, dependent: :delete_all
     has_many :user_interest_overrides, dependent: :delete_all
     has_many :topic_candidates, dependent: :delete_all
 
-    validates :name, :slug, :kind, presence: true
+    validates :name, :slug, :status, presence: true
+    validates :name, :query, length: { maximum: 100 }
     validates :slug, uniqueness: true
     validates :slug, format: { with: /\A[a-z0-9]+(?:-[a-z0-9]+)*\z/ }
-    validates :role_key, presence: true, if: :kind_group?
-
-    scope :available, -> { where(enabled: true) }
+    scope :available, -> { active }
 
     def search_text
       query.presence || name
+    end
+
+    def search_texts
+      [search_text, *terms.pluck(:query)].compact_blank.uniq
     end
   end
 end
@@ -27,15 +31,15 @@ end
 #
 # Table name: personalized_feed_interests
 #
-#  id         :bigint           not null, primary key
-#  enabled    :boolean          default(TRUE), not null
-#  kind       :integer          default("semantic"), not null
-#  name       :string           not null
-#  query      :string           default(""), not null
-#  role_key   :string           default(""), not null
-#  slug       :string           not null
-#  created_at :datetime         not null
-#  updated_at :datetime         not null
+#  id            :bigint           not null, primary key
+#  approved_at   :datetime
+#  name          :string           not null
+#  query         :string           default(""), not null
+#  slug          :string           not null
+#  status        :integer          default("active"), not null
+#  created_at    :datetime         not null
+#  updated_at    :datetime         not null
+#  created_by_id :integer
 #
 # Indexes
 #

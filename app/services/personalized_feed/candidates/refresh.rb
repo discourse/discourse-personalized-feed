@@ -15,7 +15,7 @@ module PersonalizedFeed
       end
 
       def call
-        candidates = semantic_interest? ? semantic_candidates : role_candidates
+        candidates = semantic_candidates
         hot_scores =
           TopicHotScore.where(topic_id: candidates.map(&:first)).pluck(:topic_id, :score).to_h
         maximum_hot_score = hot_scores.values.max.to_f
@@ -49,10 +49,6 @@ module PersonalizedFeed
 
       private
 
-      def semantic_interest?
-        @interest.kind_semantic?
-      end
-
       def semantic_candidates
         return embedding_candidates if embeddings_available?
 
@@ -72,75 +68,46 @@ module PersonalizedFeed
       def embedding_candidates
         vector = DiscourseAi::Embeddings::Vector.instance
         schema = DiscourseAi::Embeddings::Schema.for(Topic)
-        query_vector = vector.vector_from(@interest.search_text, true)
+        eligible_ids = TopicScope.eligible_ids.to_sql
 
-        schema
-          .asymmetric_similarity_search(
-            query_vector,
-            limit: candidate_limit,
-            offset: 0,
-          ) do |builder|
-            builder.join("topics pf_topics ON pf_topics.id = topic_id")
-            builder.join("categories pf_categories ON pf_categories.id = pf_topics.category_id")
-            builder.where(public_topic_sql, archetype: Archetype.default)
+        @interest
+          .search_texts
+          .flat_map do |search_text|
+            query_vector = vector.vector_from(search_text, true)
+
+            schema
+              .asymmetric_similarity_search(
+                query_vector,
+                limit: candidate_limit,
+                offset: 0,
+              ) { |builder| builder.where("topic_id IN (#{eligible_ids})") }
+              .map do |result|
+                [result.topic_id, similarity(result.distance, vector.vdef.pg_function)]
+              end
           end
-          .map { |result| [result.topic_id, similarity(result.distance, vector.vdef.pg_function)] }
+          .group_by(&:first)
+          .map { |topic_id, rows| [topic_id, rows.map(&:last).max] }
+          .sort_by { |(_topic_id, score)| -score }
+          .first(candidate_limit)
       end
 
       def keyword_candidates
-        pattern = "%#{ActiveRecord::Base.sanitize_sql_like(@interest.search_text)}%"
+        patterns =
+          @interest.search_texts.map { |text| "%#{ActiveRecord::Base.sanitize_sql_like(text)}%" }
 
-        public_topics
+        TopicScope
+          .eligible
           .left_joins(:tags)
-          .where("topics.title ILIKE :pattern OR tags.name ILIKE :pattern", pattern:)
+          .where(
+            "topics.title ILIKE ANY (ARRAY[:patterns]) OR tags.name ILIKE ANY (ARRAY[:patterns])",
+            patterns:,
+          )
           .joins("LEFT JOIN topic_hot_scores pf_hot ON pf_hot.topic_id = topics.id")
           .group("topics.id")
           .order(Arel.sql("MAX(COALESCE(pf_hot.score, 0)) DESC, MAX(topics.bumped_at) DESC"))
           .limit(candidate_limit)
           .pluck("topics.id")
           .map { |topic_id| [topic_id, 1.0] }
-      end
-
-      def role_candidates
-        topics = public_topics
-
-        topics =
-          if @interest.kind_staff?
-            topics.joins(:user).where("users.admin OR users.moderator")
-          else
-            topics
-              .joins("JOIN group_users pf_group_users ON pf_group_users.user_id = topics.user_id")
-              .joins("JOIN groups pf_groups ON pf_groups.id = pf_group_users.group_id")
-              .where("pf_groups.name = ?", @interest.role_key)
-          end
-
-        topics
-          .joins("LEFT JOIN topic_hot_scores pf_hot ON pf_hot.topic_id = topics.id")
-          .order(Arel.sql("COALESCE(pf_hot.score, 0) DESC, topics.bumped_at DESC"))
-          .limit(candidate_limit)
-          .pluck(:id)
-          .map { |topic_id| [topic_id, 1.0] }
-      end
-
-      def public_topics
-        Topic
-          .joins(:category)
-          .where(archetype: Archetype.default, visible: true, deleted_at: nil)
-          .where(categories: { read_restricted: false })
-          .where.not(id: Category.where.not(topic_id: nil).select(:topic_id))
-      end
-
-      def public_topic_sql
-        <<~SQL
-          pf_topics.archetype = :archetype
-          AND pf_topics.visible
-          AND pf_topics.deleted_at IS NULL
-          AND NOT pf_categories.read_restricted
-          AND NOT EXISTS (
-            SELECT 1 FROM categories pf_definition_categories
-            WHERE pf_definition_categories.topic_id = pf_topics.id
-          )
-        SQL
       end
 
       def similarity(distance, pg_function)

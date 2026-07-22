@@ -4,6 +4,19 @@ PersonalizedFeed::Engine.routes.draw do
   get "/personalized" => "page#index"
   get "/personalized-feed" => "feed#index"
   put "/personalized-feed/interests/:interest_id" => "preferences#update"
+
+  get "/admin/plugins/discourse-personalized-feed/personalized-feed" => "admin#page"
+  get "/admin/personalized-feed" => "admin#index"
+  post "/admin/personalized-feed/analyze" => "admin#analyze"
+  post "/admin/personalized-feed/interests" => "admin#create_interest"
+  put "/admin/personalized-feed/interests/:interest_id" => "admin#update_interest"
+  delete "/admin/personalized-feed/interests/:interest_id" => "admin#destroy_interest"
+  put "/admin/personalized-feed/proposals/:proposal_id" => "admin#review_proposal"
+  post "/admin/personalized-feed/editorial-sources" => "admin#upsert_editorial_source"
+  put "/admin/personalized-feed/editorial-sources/:editorial_source_id" =>
+        "admin#upsert_editorial_source"
+  delete "/admin/personalized-feed/editorial-sources/:editorial_source_id" =>
+           "admin#destroy_editorial_source"
 end
 
 Discourse::Application.routes.draw { mount ::PersonalizedFeed::Engine, at: "" }

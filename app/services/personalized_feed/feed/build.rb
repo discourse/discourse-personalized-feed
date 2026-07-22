@@ -24,15 +24,27 @@ module PersonalizedFeed
           TopicCandidate.where(interest_id: weighted_interests.keys).order(score: :desc).to_a
 
         candidate_topic_ids = candidate_rows.map(&:topic_id).uniq
+        editorial_rows =
+          EditorialSourceTopicCandidate
+            .joins(:editorial_source)
+            .where(personalized_feed_editorial_sources: { enabled: true })
+            .includes(:editorial_source)
+            .order(score: :desc)
+            .to_a
         hot_topic_ids =
-          TopicHotScore.order(score: :desc).limit([@limit * 3, 100].min).pluck(:topic_id)
-        topic_ids = (candidate_topic_ids + hot_topic_ids).uniq
+          TopicHotScore
+            .where(topic_id: TopicScope.eligible_ids)
+            .order(score: :desc)
+            .limit([@limit * 3, 100].min)
+            .pluck(:topic_id)
+        topic_ids = (candidate_topic_ids + editorial_rows.map(&:topic_id) + hot_topic_ids).uniq
         hot_scores = TopicHotScore.where(topic_id: topic_ids).pluck(:topic_id, :score).to_h
         maximum_hot_score = hot_scores.values.max.to_f
         maximum_hot_score = 1.0 unless maximum_hot_score.positive?
         normalized_hot_scores =
           hot_scores.transform_values { |score| score.to_f / maximum_hot_score }
         contributions = candidate_contributions(candidate_rows, weighted_interests)
+        append_editorial_contributions(contributions, editorial_rows)
         rankings = rank_topics(topic_ids, hot_topic_ids, normalized_hot_scores, contributions)
         ranked_ids =
           rankings
@@ -70,16 +82,13 @@ module PersonalizedFeed
 
         interests.map do |interest|
           inferred_weight = inferred[interest.id]&.inferred_weight.to_i
-          if interest.kind_staff? && !inferred.key?(interest.id)
-            inferred_weight = SiteSetting.personalized_feed_staff_default_weight
-          end
           preference = overrides[interest.id]&.mode || "automatic"
 
           InterestView.new(
             id: interest.id,
             name: interest.name,
             slug: interest.slug,
-            kind: interest.kind,
+            kind: "semantic",
             inferred_weight:,
             effective_weight: effective_weight(inferred_weight, preference),
             preference:,
@@ -119,6 +128,20 @@ module PersonalizedFeed
         end
       end
 
+      def append_editorial_contributions(contributions, editorial_rows)
+        editorial_rows.each do |candidate|
+          source = candidate.editorial_source
+          contribution = source.weight / 100.0 * candidate.score
+          next if contribution.zero?
+
+          contributions[candidate.topic_id] << RecommendationReason.new(
+            kind: "editorial",
+            interest_name: source.name,
+            contribution: contribution.round(4),
+          )
+        end
+      end
+
       def rank_topics(topic_ids, hot_topic_ids, normalized_hot_scores, contributions)
         hot_blend = SiteSetting.personalized_feed_hot_blend_percent / 100.0
         hot_topic_set = hot_topic_ids.to_set
@@ -152,7 +175,8 @@ module PersonalizedFeed
             .list_latest
             .topics
 
-        topics.select { |topic| @user.guardian.can_see?(topic) }
+        eligible_ids = TopicScope.eligible.where(id: topics.map(&:id)).pluck(:id).to_set
+        topics.select { |topic| eligible_ids.include?(topic.id) && @user.guardian.can_see?(topic) }
       end
     end
   end

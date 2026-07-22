@@ -6,6 +6,49 @@ en:
           personalized_feed: "Personalized feed"
   js:
     personalized_feed:
+      admin:
+        title: "Personalized feed"
+        description: "Discover, review, and manage the interests and editorial sources used by the personalized feed. Nothing is activated without administrator approval."
+        analyze: "Analyze community"
+        analysis_complete: "Community analysis finished."
+        name: "Name"
+        query: "Matching query"
+        status: "Status"
+        candidates: "Candidates"
+        cancel: "Cancel"
+        proposals:
+          title: "Draft interests"
+          description: "Drafts come from sustained activity in existing categories and tags. Review representative topics before approving, merging, or rejecting them."
+          evidence: "%{topics} topics from %{users} authors"
+          approve: "Approve"
+          reject: "Reject"
+          merge: "Merge"
+          merge_target: "Interest to merge into"
+          choose_interest: "Choose an interest"
+          empty: "No draft interests. Run an analysis after the community has enough eligible activity."
+        interests:
+          title: "Approved interests"
+          count: "%{count} of %{max} active interests"
+          add: "Add interest"
+          edit: "Edit interest"
+          pause: "Pause"
+          resume: "Resume"
+          delete: "Delete interest"
+          confirm_delete: "Delete %{name}? User weights and cached candidates for this interest will also be removed."
+        editorial:
+          title: "Editorial sources"
+          description: "Boost public topics by author role without pretending those roles are user interests. No source is created automatically."
+          kind: "Source type"
+          staff: "Staff"
+          group: "Group"
+          group_id: "Group ID (group sources only)"
+          weight: "Weight"
+          add: "Add source"
+          enable: "Enable"
+          disable: "Disable"
+          edit: "Edit source"
+          delete: "Delete source"
+          confirm_delete: "Delete the editorial source %{name}?"
       title: "For you"
       nav_title: "Your personalized topic feed"
       description: "A mix of topics that are popular across the community and topics related to your interests."
@@ -22,6 +65,7 @@ en:
       reasons:
         hot: "Popular in the community"
         interest: "Because you're interested in %{name}"
+        editorial: "Featured by %{name}"
       stats:
         views:
           one: "%{count} view"

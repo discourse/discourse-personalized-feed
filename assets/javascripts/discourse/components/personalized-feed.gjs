@@ -111,6 +111,14 @@ export default class PersonalizedFeed extends Component {
                             <span>{{i18n
                                 "personalized_feed.reasons.hot"
                               }}</span>
+                          {{else if (eq reason.kind "editorial")}}
+                            {{dIcon "bullhorn"}}
+                            <span>
+                              {{i18n
+                                "personalized_feed.reasons.editorial"
+                                name=reason.interest_name
+                              }}
+                            </span>
                           {{else}}
                             {{dIcon "wand-magic-sparkles"}}
                             <span>

@@ -34,8 +34,6 @@ module PersonalizedFeed
             [interest.id, weight.clamp(0, 100)]
           end
 
-        apply_staff_default(weights, interests)
-
         rows =
           interests.map do |interest|
             {
@@ -100,16 +98,6 @@ module PersonalizedFeed
             action_types: [UserAction::LIKE, UserAction::REPLY],
           )
           .to_h { |row| [row.interest_id, row.score.to_f] }
-      end
-
-      def apply_staff_default(weights, interests)
-        staff_interest = interests.find(&:kind_staff?)
-        return if !staff_interest
-
-        weights[staff_interest.id] = [
-          weights.fetch(staff_interest.id, 0),
-          SiteSetting.personalized_feed_staff_default_weight,
-        ].max
       end
     end
   end

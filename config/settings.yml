@@ -22,7 +22,29 @@ personalized_feed:
     default: 35
     min: 0
     max: 100
-  personalized_feed_staff_default_weight:
-    default: 40
-    min: 0
+  personalized_feed_excluded_categories:
+    default: ""
+    type: category_list
+  personalized_feed_excluded_tags:
+    default: ""
+    type: tag_list
+  personalized_feed_discovery_lookback_days:
+    default: 90
+    min: 14
+    max: 365
+  personalized_feed_discovery_proposal_limit:
+    default: 25
+    min: 5
     max: 100
+  personalized_feed_discovery_min_topics:
+    default: 3
+    min: 2
+    max: 100
+  personalized_feed_discovery_min_users:
+    default: 3
+    min: 2
+    max: 1000
+  personalized_feed_max_interests:
+    default: 50
+    min: 5
+    max: 200

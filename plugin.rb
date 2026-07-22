@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 # name: discourse-personalized-feed
-# about: A transparent personalized topic feed driven by user activity and predefined interests
+# about: A transparent personalized topic feed driven by user activity and administrator-approved interests
 # version: 0.1.0
 # authors: Discourse
 # url: https://github.com/discourse/discourse-personalized-feed
@@ -17,5 +17,12 @@ require_relative "lib/personalized_feed/engine"
 
 register_asset "stylesheets/common/personalized-feed.scss"
 register_svg_icon "wand-magic-sparkles"
+register_svg_icon "bullhorn"
 
-after_initialize {}
+after_initialize do
+  add_admin_route(
+    "personalized_feed.admin.title",
+    "discourse-personalized-feed",
+    use_new_show_route: true,
+  )
+end

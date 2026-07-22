@@ -16,10 +16,39 @@ The plugin must also demonstrate scheduled candidate refresh and active-user inf
 Discourse activity, pass focused server and frontend tests, lint cleanly, and work in a rendered
 local browser session.
 
+An administrator can separately:
+
+1. Run community analysis and see a bounded draft list.
+2. Inspect the topics and activity evidence behind every draft.
+3. Approve, rename, merge, reject, pause, resume, or delete interests.
+4. Configure Staff/group promotion without representing a role as a user interest.
+5. Exclude categories and tags from discovery and every feed input.
+
+## Governance model
+
+Discovery is advisory. It never activates an interest, creates an editorial source, or invents an
+open-ended label. It ranks existing category and tag names using eligible topic activity, distinct
+authors, coverage, stability across the analysis window, and topic-list overlap. One run returns
+at most `personalized_feed_discovery_proposal_limit` drafts, and the active catalog is capped by
+`personalized_feed_max_interests`.
+
+Rejected sources remain recorded so a later analysis does not silently recreate them. Merging a
+draft adds its query as a durable term on an existing interest. This lets candidate refresh use
+both concepts without adding another user-facing interest.
+
+The category/tag approach is intentionally conservative and explainable. A future clustering or
+LLM labeler may propose less obvious subjects, but it must preserve the same bounded draft and
+administrator-review contract.
+
 ## Data model
 
-- `personalized_feed_interests` is the predefined catalog. An interest is semantic, staff, or
-  group based. The initial fixtures are `iphone`, `staff`, and `star`.
+- `personalized_feed_interests` is the administrator-approved semantic catalog. An interest is
+  active or paused.
+- `personalized_feed_interest_terms` preserves additional semantic queries introduced by merges.
+- `personalized_feed_interest_proposals` and its topic evidence table store discovery drafts,
+  metrics, representative topics, and final review state.
+- `personalized_feed_editorial_sources` stores independently weighted Staff/group promotion rules;
+  its candidate table is separate from semantic candidates.
 - `personalized_feed_user_interests` stores inferred weights from 0 through 100. Jobs own this
   value.
 - `personalized_feed_user_interest_overrides` stores the user's independent preference. Jobs never
@@ -29,19 +58,20 @@ local browser session.
 
 ## Candidate generation
 
-Semantic interests use Discourse AI's selected topic embedding model when embeddings are enabled.
-The interest name is embedded as an asymmetric query, then searched against existing full-topic
-embeddings. When embeddings are unavailable, a deterministic title and tag match keeps the POC
-usable and makes the degraded behavior visible.
+Approved semantic interests use Discourse AI's selected topic embedding model when embeddings are
+enabled. The primary query and merged terms are each embedded as asymmetric queries, then searched
+against existing full-topic embeddings. When embeddings are unavailable, deterministic title and
+tag matching keeps the POC usable and makes the degraded behavior visible.
 
-Staff candidates are public topics created by an administrator or moderator. Group candidates are
-public topics created by members of the configured group; the initial `star` interest uses the
-`star` group. Role lists are ordered by Hot score.
+Staff editorial candidates are public topics created by an administrator or moderator. Group
+candidates are public topics created by members of the configured group. Role lists are ordered by
+Hot score and contribute using the administrator-selected source weight.
 
-All caches exclude personal messages, deleted or invisible topics, category definition topics,
-and read-restricted categories. Request-time visibility is checked again for the current user.
+All caches and the Hot pool exclude personal messages, deleted or invisible topics, category
+definition topics, read-restricted categories, and administrator-excluded categories or tags.
+Request-time eligibility and Guardian visibility are checked again for the current user.
 
-Within one interest, candidate relevance is:
+Within one semantic interest, candidate relevance is:
 
 `candidate = 0.75 * semantic_or_role_relevance + 0.25 * normalized_hot`
 
@@ -56,8 +86,8 @@ Inference uses activity within `personalized_feed_activity_lookback_days`:
 - reply: 4 signal points
 
 An activity signal contributes to every interest whose cache contains that topic, multiplied by
-the cached candidate score. Scores are normalized to 0 through 100 for each user. Every active user
-also receives the configured Staff base weight as the transparent role-specific example.
+the cached candidate score. Scores are normalized to 0 through 100 for each user. Editorial-source
+weights are site-level inputs and are never written to a user's interest profile.
 
 ## User controls
 
@@ -84,15 +114,19 @@ rows, and core Hot scores. For each visible topic:
 
 The Hot candidate pool is included independently, so popular topics outside known interests can
 still appear. Topics are deduplicated and ordered by feed score, then Hot score, then recency.
-Each result reports whether Hot, one or more interests, or both affected its position.
+Each result reports whether Hot, one or more interests, an editorial source, or a combination
+affected its position.
 
 ## Privacy and security
 
 - The feed and override endpoints require an authenticated user.
 - Candidate caches contain public topics only.
+- Excluded categories and tags are applied to discovery, semantic caches, editorial caches, Hot,
+  and final delivery.
 - `TopicQuery` applies current Guardian category, mute, visibility, and topic-list rules before a
   cached topic is returned.
 - A user can read and mutate only their own inferred interests and overrides.
+- Only administrators can run discovery or manage proposals, interests, and editorial sources.
 - Explanations expose the user's own weights, not another user's activity.
 
 ## Performance boundaries

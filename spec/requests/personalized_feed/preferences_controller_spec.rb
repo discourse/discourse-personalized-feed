@@ -32,7 +32,7 @@ RSpec.describe PersonalizedFeed::PreferencesController do
       end
 
       it "does not expose an unavailable interest" do
-        interest.update!(enabled: false)
+        interest.paused!
 
         put "/personalized-feed/interests/#{interest.id}.json", params: { mode: "more" }
 

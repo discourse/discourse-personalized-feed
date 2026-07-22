@@ -23,6 +23,11 @@ const initialFeed = {
           interest_name: "iPhone",
           contribution: 0.72,
         },
+        {
+          kind: "editorial",
+          interest_name: "Staff picks",
+          contribution: 0.5,
+        },
         { kind: "hot", contribution: 0.4 },
       ],
     },
@@ -78,16 +83,17 @@ module("Integration | Component | PersonalizedFeed", function (hooks) {
       );
     assert
       .dom(".personalized-feed-card__reason")
-      .exists({ count: 2 }, "renders every recommendation reason");
+      .exists({ count: 3 }, "renders every recommendation reason");
     assert
       .dom(".personalized-feed-card__reasons")
       .includesText(
         "Because you're interested in iPhone",
         "explains the interest contribution"
       )
+      .includesText("Popular in the community", "explains the Hot contribution")
       .includesText(
-        "Popular in the community",
-        "explains the Hot contribution"
+        "Featured by Staff picks",
+        "identifies editorial promotion separately"
       );
     assert
       .dom("[data-interest='iphone']")

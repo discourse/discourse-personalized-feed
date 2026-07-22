@@ -34,7 +34,7 @@ RSpec.describe PersonalizedFeed::UserInterests::UpdateOverride do
     end
 
     context "when the interest is unavailable" do
-      fab!(:interest) { Fabricate(:personalized_feed_interest, enabled: false) }
+      fab!(:interest) { Fabricate(:personalized_feed_interest, status: :paused) }
 
       it { is_expected.to fail_to_find_a_model(:interest) }
     end

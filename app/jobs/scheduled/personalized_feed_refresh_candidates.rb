@@ -17,6 +17,15 @@ module Jobs
 
         PersonalizedFeed::Candidates::Refresh.call(interest)
       end
+
+      PersonalizedFeed::EditorialSource.available.find_each do |source|
+        refreshed_at = source.topic_candidates.maximum(:refreshed_at)
+        if refreshed_at && refreshed_at > SiteSetting.personalized_feed_cache_minutes.minutes.ago
+          next
+        end
+
+        PersonalizedFeed::EditorialSources::Refresh.call(source)
+      end
     end
   end
 end
