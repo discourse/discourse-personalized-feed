@@ -3,7 +3,41 @@ en:
     admin:
       site_settings:
         categories:
-          TODO_plugin_name: "Plugin Name"
+          personalized_feed: "Personalized feed"
   js:
-    discourse_plugin_name:
-      placeholder: placeholder
+    personalized_feed:
+      title: "For you"
+      nav_title: "Your personalized topic feed"
+      description: "A mix of topics that are popular across the community and topics related to your interests."
+      recommended_topics: "Recommended topics"
+      why_recommended: "Why this topic was recommended"
+      your_interests: "Your interests"
+      interests_description: "These weights come from your recent activity. Your choices always take priority."
+      interest_weight: "%{weight}% match"
+      preference_label: "Preference for %{name}"
+      preference_saved: "Your preference for %{name} was saved."
+      preference_error: "Your preference could not be saved. Please try again."
+      how_it_works: "How this feed works"
+      how_it_works_description: "The feed blends the community's Hot topics with cached topic lists for your interests. Views, likes, and replies update inferred weights, while the controls above remain under your control."
+      reasons:
+        hot: "Popular in the community"
+        interest: "Because you're interested in %{name}"
+      stats:
+        views:
+          one: "%{count} view"
+          other: "%{count} views"
+        replies:
+          one: "%{count} reply"
+          other: "%{count} replies"
+        likes:
+          one: "%{count} like"
+          other: "%{count} likes"
+      preferences:
+        automatic: "Automatic"
+        more: "More"
+        less: "Less"
+        preferred: "Always show"
+        muted: "Hide"
+      empty:
+        title: "Your feed is warming up"
+        description: "Recent popular topics will appear after Hot scores and interest candidates have been refreshed."

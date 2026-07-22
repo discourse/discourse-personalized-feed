@@ -1,4 +1,28 @@
-TODO_plugin_name:
-  plugin_name_enabled:
-    default: false
+personalized_feed:
+  personalized_feed_enabled:
+    default: true
     client: true
+  personalized_feed_candidate_limit:
+    default: 50
+    min: 10
+    max: 200
+  personalized_feed_cache_minutes:
+    default: 15
+    min: 5
+    max: 1440
+  personalized_feed_activity_lookback_days:
+    default: 30
+    min: 1
+    max: 365
+  personalized_feed_active_user_days:
+    default: 30
+    min: 1
+    max: 365
+  personalized_feed_hot_blend_percent:
+    default: 35
+    min: 0
+    max: 100
+  personalized_feed_staff_default_weight:
+    default: 40
+    min: 0
+    max: 100
