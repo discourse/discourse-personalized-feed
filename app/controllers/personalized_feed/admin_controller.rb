@@ -160,6 +160,7 @@ module PersonalizedFeed
           max_interests: SiteSetting.personalized_feed_max_interests,
           proposal_limit: SiteSetting.personalized_feed_discovery_proposal_limit,
         },
+        metrics: Impressions::Metrics.call,
       }
     end
   end

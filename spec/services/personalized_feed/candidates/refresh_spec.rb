@@ -15,7 +15,7 @@ RSpec.describe PersonalizedFeed::Candidates::Refresh do
       Fabricate(:personalized_feed_interest, name: "Custom widgets", query: "custom widgets")
     end
 
-    it "caches eligible keyword matches and replaces stale candidates" do
+    it "caches eligible keyword matches and deactivates stale candidates" do
       Fabricate(
         :personalized_feed_topic_candidate,
         interest:,
@@ -32,14 +32,58 @@ RSpec.describe PersonalizedFeed::Candidates::Refresh do
       SiteSetting.personalized_feed_excluded_categories = excluded_category.id.to_s
 
       expect { result }.to change {
-        PersonalizedFeed::TopicCandidate.where(interest:).pluck(:topic_id)
+        PersonalizedFeed::TopicCandidate.active.where(interest:).pluck(:topic_id)
       }.from([unrelated_topic.id]).to([matching_topic.id])
+      expect(
+        PersonalizedFeed::TopicCandidate.find_by(interest:, topic: unrelated_topic),
+      ).to have_attributes(active: false)
       expect(
         PersonalizedFeed::TopicCandidate.exists?(
           interest:,
           topic: [restricted_topic, excluded_topic],
         ),
       ).to eq(false)
+    end
+
+    it "retains deactivated candidates through the activity lookback, then prunes them" do
+      retained =
+        Fabricate(
+          :personalized_feed_topic_candidate,
+          interest:,
+          topic: unrelated_topic,
+          active: false,
+          refreshed_at: 1.day.ago,
+        )
+      expired_topic = Fabricate(:topic_with_op, category:, title: "An old off-topic thread")
+      expired =
+        Fabricate(
+          :personalized_feed_topic_candidate,
+          interest:,
+          topic: expired_topic,
+          active: false,
+          refreshed_at: (SiteSetting.personalized_feed_activity_lookback_days + 1).days.ago,
+        )
+
+      result
+
+      expect(PersonalizedFeed::TopicCandidate.exists?(retained.id)).to eq(true)
+      expect(PersonalizedFeed::TopicCandidate.exists?(expired.id)).to eq(false)
+    end
+
+    it "reactivates a retained candidate that matches again" do
+      Fabricate(
+        :personalized_feed_topic_candidate,
+        interest:,
+        topic: matching_topic,
+        active: false,
+        refreshed_at: 1.day.ago,
+      )
+
+      result
+
+      expect(
+        PersonalizedFeed::TopicCandidate.find_by(interest:, topic: matching_topic),
+      ).to have_attributes(active: true)
     end
 
     it "scores keyword matches below a perfect embedding match" do

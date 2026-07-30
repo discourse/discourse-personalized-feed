@@ -6,7 +6,10 @@ module PersonalizedFeed
       include Service::Base
 
       policy :admin
-      step :analyze
+
+      # Discovery aggregates the full lookback window of topic activity, so it runs in
+      # the background instead of inside the admin's web request.
+      step :enqueue_analysis
 
       private
 
@@ -14,8 +17,8 @@ module PersonalizedFeed
         guardian.is_admin?
       end
 
-      def analyze
-        context[:proposal_count] = Discovery::Analyze.call
+      def enqueue_analysis
+        Jobs.enqueue(:personalized_feed_analyze)
       end
     end
   end

@@ -36,15 +36,34 @@ module PersonalizedFeed
               semantic_score: semantic_score.clamp(0.0, 1.0),
               hot_score: hot_score.clamp(0.0, 1.0),
               score: score.clamp(0.0, 1.0),
+              active: true,
               refreshed_at: now,
               created_at: now,
               updated_at: now,
             }
           end
 
+        # Rows leaving the top of an interest are deactivated, not deleted, so user
+        # activity keeps counting toward inference for the full lookback window even
+        # after a topic falls out of the served candidate set.
         Interest.transaction do
-          @interest.topic_candidates.delete_all
-          TopicCandidate.insert_all!(rows) if rows.present?
+          if rows.present?
+            TopicCandidate.upsert_all(
+              rows,
+              unique_by: "idx_pf_candidates_unique",
+              update_only: %i[semantic_score hot_score score active refreshed_at],
+            )
+          end
+          @interest
+            .topic_candidates
+            .where(active: true)
+            .where("refreshed_at < ?", now)
+            .update_all(active: false)
+          @interest
+            .topic_candidates
+            .where(active: false)
+            .where("refreshed_at < ?", inference_retention_cutoff)
+            .delete_all
         end
 
         rows.length
@@ -76,7 +95,7 @@ module PersonalizedFeed
         @interest
           .search_texts
           .flat_map do |search_text|
-            query_vector = vector.vector_from(search_text, true)
+            query_vector = cached_query_vector(vector, search_text)
 
             schema
               .asymmetric_similarity_search(
@@ -116,6 +135,20 @@ module PersonalizedFeed
       def similarity(distance, pg_function)
         adjusted_distance = pg_function == "<#>" ? (distance.to_f + 1).abs : distance.to_f
         1.0 / (adjusted_distance + 1.0)
+      end
+
+      # The interest catalog is small and stable, so query embeddings are cached to
+      # avoid re-running remote inference on every scheduled refresh.
+      def cached_query_vector(vector, search_text)
+        cache_key =
+          "personalized-feed-query-embedding:#{vector.vdef.id}:#{Digest::SHA1.hexdigest(search_text)}"
+        Discourse
+          .cache
+          .fetch(cache_key, expires_in: 1.week) { vector.vector_from(search_text, true) }
+      end
+
+      def inference_retention_cutoff
+        SiteSetting.personalized_feed_activity_lookback_days.days.ago
       end
 
       def candidate_limit

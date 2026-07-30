@@ -6,9 +6,8 @@ export default {
 
   initialize(container) {
     const currentUser = container.lookup("service:current-user");
-    const siteSettings = container.lookup("service:site-settings");
 
-    if (!currentUser || !siteSettings.personalized_feed_enabled) {
+    if (!currentUser?.can_use_personalized_feed) {
       return;
     }
 

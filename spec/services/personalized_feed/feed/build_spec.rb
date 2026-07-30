@@ -49,6 +49,19 @@ RSpec.describe PersonalizedFeed::Feed::Build do
 
         expect(capped.topic_ids).to eq([personalized_topic.id])
       end
+
+      it "does not serve retained inactive candidates" do
+        candidate.update!(active: false)
+
+        expect(result.topic_ids).to eq([hot_topic.id])
+      end
+
+      it "serves the non-personalized blend to a user who opted out" do
+        user.custom_fields[PersonalizedFeed::OPTED_OUT_FIELD] = true
+        user.save_custom_fields
+
+        expect(result.topic_ids).to eq([hot_topic.id])
+      end
     end
 
     context "when an interest is muted" do

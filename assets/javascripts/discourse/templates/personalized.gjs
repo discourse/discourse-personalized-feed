@@ -1,3 +1,4 @@
+import { on } from "@ember/modifier";
 import DButton from "discourse/components/d-button";
 import DNavigation from "discourse/components/d-navigation";
 import Layout from "discourse/components/discovery/layout";
@@ -19,11 +20,17 @@ export default <template>
       </section>
     </:navigation>
     <:list>
-      <Topics
-        @model={{@controller.model}}
-        @canBulkSelect={{@controller.canBulkSelect}}
-        @bulkSelectHelper={{@controller.bulkSelectHelper}}
-      />
+      {{! template-lint-disable no-invalid-interactive }}
+      <div
+        class="personalized-feed-list"
+        {{on "click" @controller.trackTopicClick capture=true}}
+      >
+        <Topics
+          @model={{@controller.model}}
+          @canBulkSelect={{@controller.canBulkSelect}}
+          @bulkSelectHelper={{@controller.bulkSelectHelper}}
+        />
+      </div>
     </:list>
   </Layout>
-</template>;
+</template>

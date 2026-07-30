@@ -30,6 +30,38 @@ RSpec.describe PersonalizedFeed::AdminController do
         "editorial_sources" => [a_hash_including("id" => source.id, "name" => "Staff picks")],
       )
     end
+
+    it "reports feed quality metrics from recorded impressions" do
+      topic = Fabricate(:topic_with_op)
+      Fabricate(:personalized_feed_impression, user:, topic:)
+      Fabricate(:personalized_feed_impression, user:, topic:, clicked_at: Time.current)
+      sign_in(admin)
+
+      get "/admin/personalized-feed.json"
+
+      expect(response.parsed_body["metrics"]).to include(
+        "impressions" => 2,
+        "clicks" => 1,
+        "ctr" => 0.5,
+        "distinct_users" => 1,
+      )
+      expect(response.parsed_body.dig("metrics", "daily").first).to include(
+        "impressions" => 2,
+        "clicks" => 1,
+        "users" => 1,
+      )
+    end
+  end
+
+  describe "POST /admin/personalized-feed/analyze.json" do
+    it "enqueues a background analysis instead of running it inline" do
+      sign_in(admin)
+
+      expect_enqueued_with(job: :personalized_feed_analyze) do
+        post "/admin/personalized-feed/analyze.json"
+      end
+      expect(response.status).to eq(200)
+    end
   end
 
   describe "catalog mutations" do

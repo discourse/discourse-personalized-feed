@@ -23,6 +23,18 @@
 }
 
 .personalized-feed-interests-modal {
+  &__opt-out {
+    display: flex;
+    align-items: center;
+    gap: 0.5em;
+    margin-block-end: 1rem;
+    font-weight: var(--token-font-weight-semibold);
+  }
+
+  &__opt-out-description {
+    color: var(--token-color-text-subtle);
+  }
+
   &__list {
     display: grid;
     gap: 1rem;

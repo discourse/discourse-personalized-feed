@@ -85,6 +85,13 @@ Fabricator(
   mode :more
 end
 
+Fabricator(:personalized_feed_impression, class_name: "PersonalizedFeed::Impression") do
+  user
+  topic
+  position 0
+  created_at { Time.current }
+end
+
 Fabricator(:personalized_feed_topic_hot_score, class_name: "TopicHotScore") do
   topic
   score 1.0

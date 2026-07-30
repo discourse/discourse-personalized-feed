@@ -59,11 +59,16 @@ export default class PersonalizedFeedAdmin extends Component {
         type: "POST",
       });
       this.toasts.success({
-        data: { message: i18n("personalized_feed.admin.analysis_complete") },
+        data: { message: i18n("personalized_feed.admin.analysis_queued") },
       });
     } finally {
       this.analyzing = false;
     }
+  }
+
+  @action
+  async refreshDashboard() {
+    await this.request("/admin/personalized-feed.json");
   }
 
   @action
@@ -227,6 +232,11 @@ export default class PersonalizedFeedAdmin extends Component {
     >
       <:actions>
         <DButton
+          @icon="arrows-rotate"
+          @label="personalized_feed.admin.refresh"
+          @action={{this.refreshDashboard}}
+        />
+        <DButton
           @icon="wand-magic-sparkles"
           @label="personalized_feed.admin.analyze"
           @action={{this.analyze}}
@@ -237,6 +247,50 @@ export default class PersonalizedFeedAdmin extends Component {
     </DPageSubheader>
 
     <div class="personalized-feed-admin">
+      <section class="personalized-feed-admin__section">
+        <h2>{{i18n
+            "personalized_feed.admin.metrics.title"
+            days=this.data.metrics.window_days
+          }}</h2>
+        {{#if this.data.metrics.impressions}}
+          <p>
+            {{i18n
+              "personalized_feed.admin.metrics.summary"
+              impressions=this.data.metrics.impressions
+              clicks=this.data.metrics.clicks
+              ctr=this.data.metrics.ctr
+              users=this.data.metrics.distinct_users
+            }}
+          </p>
+          <div class="personalized-feed-admin__table-wrap">
+            <table class="d-table">
+              <thead><tr><th>{{i18n
+                      "personalized_feed.admin.metrics.day"
+                    }}</th><th>{{i18n
+                      "personalized_feed.admin.metrics.impressions"
+                    }}</th><th>{{i18n
+                      "personalized_feed.admin.metrics.clicks"
+                    }}</th><th>{{i18n
+                      "personalized_feed.admin.metrics.users"
+                    }}</th></tr></thead>
+              <tbody>
+                {{#each this.data.metrics.daily as |day|}}
+                  <tr>
+                    <td>{{day.day}}</td>
+                    <td>{{day.impressions}}</td>
+                    <td>{{day.clicks}}</td>
+                    <td>{{day.users}}</td>
+                  </tr>
+                {{/each}}
+              </tbody>
+            </table>
+          </div>
+        {{else}}
+          <AdminConfigAreaEmptyList
+            @emptyLabel="personalized_feed.admin.metrics.empty"
+          />
+        {{/if}}
+      </section>
       <section class="personalized-feed-admin__section">
         <h2>{{i18n "personalized_feed.admin.proposals.title"}}</h2>
         <p>{{i18n "personalized_feed.admin.proposals.description"}}</p>

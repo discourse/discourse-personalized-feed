@@ -19,10 +19,14 @@ module PersonalizedFeed
 
       def call
         weighted_interests =
-          UserInterests::Summary
-            .call(@user)
-            .select { |view| view.effective_weight.positive? }
-            .index_by(&:id)
+          if PersonalizedFeed.opted_out?(@user)
+            {}
+          else
+            UserInterests::Summary
+              .call(@user)
+              .select { |view| view.effective_weight.positive? }
+              .index_by(&:id)
+          end
         candidate_rows = top_candidates_per_interest(weighted_interests.keys)
         editorial_rows = top_candidates_per_editorial_source
         hot_topic_ids =
@@ -62,7 +66,7 @@ module PersonalizedFeed
           TopicCandidate.select(
             "personalized_feed_topic_candidates.*,
                ROW_NUMBER() OVER (PARTITION BY interest_id ORDER BY score DESC) AS row_rank",
-          ).where(interest_id: interest_ids)
+          ).where(interest_id: interest_ids, active: true)
 
         TopicCandidate
           .from(ranked, "personalized_feed_topic_candidates")

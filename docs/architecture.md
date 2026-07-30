@@ -54,7 +54,12 @@ administrator-review contract.
 - `personalized_feed_user_interest_overrides` stores the user's independent preference. Jobs never
   update this table.
 - `personalized_feed_topic_candidates` is the request-time cache. It records semantic relevance,
-  normalized Hot relevance, the combined candidate score, and the cache generation time.
+  normalized Hot relevance, the combined candidate score, the cache generation time, and an
+  `active` flag. Only active rows are served; inactive rows are retained for the activity
+  lookback window so inference stays stable as the served set churns.
+- `personalized_feed_impressions` records each topic served on the feed and whether the user
+  opened it, for the admin quality dashboard. Rows are pruned after
+  `personalized_feed_impression_retention_days`.
 
 ## Candidate generation
 
@@ -87,9 +92,15 @@ Inference uses activity within `personalized_feed_activity_lookback_days`:
 - like: 3 signal points
 - reply: 4 signal points
 
-An activity signal contributes to every interest whose cache contains that topic, multiplied by
-the cached candidate score. Scores are normalized to 0 through 100 for each user. Editorial-source
+An activity signal contributes to every interest whose cache contains that topic — active or
+retained-inactive — multiplied by the cached candidate score. Scores are normalized to 0 through
+100 for each user, then multiplied by a confidence factor: matched signal points divided by
+`Infer::FULL_CONFIDENCE_POINTS`, capped at 1. A user with only a handful of matched views gets
+proportionally small weights, so sparse activity cannot dominate their feed. Editorial-source
 weights are site-level inputs and are never written to a user's interest profile.
+
+Only users in `personalized_feed_allowed_groups` are inferred. Users who opted out of
+personalization are skipped entirely and their inferred rows are deleted at opt-out time.
 
 ## User controls
 
@@ -133,9 +144,22 @@ shortcuts, and theme customizations work unchanged. Reasons render as chips afte
 title. Interest preference controls live in a modal on the feed page, backed by a small
 interests endpoint that reports inferred and effective weights.
 
+## Rollout, instrumentation, and opt-out
+
+- `personalized_feed_allowed_groups` gates the feed, the preference endpoints, navigation
+  links, and interest inference. It is the staged-rollout mechanism and defaults to staff.
+- Every served feed page records impressions; a click endpoint attributes topic opens to a
+  recent impression within a 24-hour window. The plugin admin page shows a 30-day quality
+  summary (topics served, opened, click-through rate, distinct users) built from these rows.
+- A user can turn personalization off in the feed's interests modal. Opting out deletes their
+  inferred interest rows immediately, stops future inference, and serves them the
+  non-personalized blend (Hot plus editorial sources). Explicit interest overrides are the
+  user's own choices and survive an opt-out.
+- Destroying a user deletes their inferred interests, overrides, and impressions.
+
 ## Privacy and security
 
-- The feed and override endpoints require an authenticated user.
+- The feed and override endpoints require an authenticated user in the allowed groups.
 - Candidate caches contain public topics only.
 - Excluded categories and tags are applied to discovery, semantic caches, editorial caches, Hot,
   and final delivery.
@@ -155,5 +179,10 @@ interests endpoint that reports inferred and effective weights.
   lookups.
 - The request path performs no embedding inference and does not scan `topic_views` or
   `user_actions`.
+- Interest query embeddings are cached for a week, so scheduled refreshes do not re-run remote
+  inference for an unchanged catalog.
+- Community analysis runs as a background job; the admin request only enqueues it.
 - This POC uses database cache rows for inspectability. A production rollout should measure cache
   volume, refresh duration, feed query latency, and ranking quality before increasing limits.
+
+See [roadmap.md](roadmap.md) for the launch phases and the remaining pre-GA work.

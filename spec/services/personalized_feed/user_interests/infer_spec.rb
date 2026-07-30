@@ -38,14 +38,36 @@ RSpec.describe PersonalizedFeed::UserInterests::Infer do
     end
 
     context "with recent Discourse activity" do
-      it "normalizes view and reply signals into persisted weights" do
-        expect(result).to include(view_interest.id => 25, reply_interest.id => 100)
+      # 1 view point + 4 reply points = 5 matched points, so confidence is
+      # 5 / FULL_CONFIDENCE_POINTS and the normalized 25/100 split scales down.
+      it "normalizes view and reply signals, scaled by activity confidence" do
+        confidence = 5.0 / described_class::FULL_CONFIDENCE_POINTS
+        expected = {
+          view_interest.id => (25 * confidence).round,
+          reply_interest.id => (100 * confidence).round,
+        }
+
+        expect(result).to include(expected)
         expect(
           PersonalizedFeed::UserInterest
             .where(user:, interest: [view_interest, reply_interest])
             .pluck(:interest_id, :inferred_weight)
             .to_h,
-        ).to eq(view_interest.id => 25, reply_interest.id => 100)
+        ).to eq(expected)
+      end
+
+      it "applies full weights once matched activity reaches the confidence threshold" do
+        stub_const(described_class, :FULL_CONFIDENCE_POINTS, 5.0) do
+          expect(result).to include(view_interest.id => 25, reply_interest.id => 100)
+        end
+      end
+
+      it "counts activity on retained inactive candidates" do
+        PersonalizedFeed::TopicCandidate.where(topic: viewed_topic).update_all(active: false)
+
+        stub_const(described_class, :FULL_CONFIDENCE_POINTS, 5.0) do
+          expect(result).to include(view_interest.id => 25)
+        end
       end
 
       it "preserves explicit preferences while refreshing inferred weights" do
@@ -58,6 +80,14 @@ RSpec.describe PersonalizedFeed::UserInterests::Infer do
           )
 
         expect { result }.not_to change { override.reload.mode }
+      end
+
+      it "does not infer or persist weights for a user who opted out" do
+        user.custom_fields[PersonalizedFeed::OPTED_OUT_FIELD] = true
+        user.save_custom_fields
+
+        expect(result).to eq({})
+        expect(PersonalizedFeed::UserInterest.exists?(user:)).to eq(false)
       end
     end
 

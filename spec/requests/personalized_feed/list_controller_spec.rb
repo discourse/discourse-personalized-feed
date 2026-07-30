@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 
 RSpec.describe "personalized topic list" do
-  fab!(:user)
+  fab!(:user) { Fabricate(:user, refresh_auto_groups: true) }
   fab!(:interest) do
     Fabricate(:personalized_feed_interest, name: "Mobile devices", slug: "mobile-devices")
   end
@@ -15,7 +15,10 @@ RSpec.describe "personalized topic list" do
   fab!(:hot_topic, :topic_with_op)
   fab!(:hot_score) { Fabricate(:personalized_feed_topic_hot_score, topic: hot_topic, score: 10.0) }
 
-  before { SiteSetting.personalized_feed_enabled = true }
+  before do
+    SiteSetting.personalized_feed_enabled = true
+    SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
+  end
 
   describe "GET /personalized" do
     it "requires authentication" do
@@ -31,6 +34,36 @@ RSpec.describe "personalized topic list" do
       get "/personalized.json"
 
       expect(response.status).to eq(404)
+    end
+
+    it "is not found for a user outside the allowed groups" do
+      SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:staff].to_s
+      sign_in(user)
+
+      get "/personalized.json"
+
+      expect(response.status).to eq(404)
+    end
+
+    it "records an impression for every served topic" do
+      sign_in(user)
+
+      get "/personalized.json"
+
+      expect(
+        PersonalizedFeed::Impression.where(user:).pluck(:topic_id, :position),
+      ).to contain_exactly([personalized_topic.id, 0], [hot_topic.id, 1])
+    end
+
+    it "serves the non-personalized blend to a user who opted out" do
+      user.custom_fields[PersonalizedFeed::OPTED_OUT_FIELD] = true
+      user.save_custom_fields
+      sign_in(user)
+
+      get "/personalized.json"
+
+      topic_ids = response.parsed_body.dig("topic_list", "topics").map { |topic| topic["id"] }
+      expect(topic_ids).to eq([hot_topic.id])
     end
 
     it "returns a standard topic list ranked by feed score with reasons" do

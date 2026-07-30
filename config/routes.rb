@@ -3,6 +3,8 @@
 PersonalizedFeed::Engine.routes.draw do
   get "/personalized-feed/interests" => "preferences#index"
   put "/personalized-feed/interests/:interest_id" => "preferences#update"
+  put "/personalized-feed/opt-out" => "preferences#update_opt_out"
+  post "/personalized-feed/impressions/click" => "impressions#click"
 
   get "/admin/plugins/discourse-personalized-feed/personalized-feed" => "admin#page"
   get "/admin/personalized-feed" => "admin#index"

@@ -41,10 +41,14 @@ RSpec.describe Jobs::PersonalizedFeedRefreshCandidates do
 
       before { SiteSetting.personalized_feed_enabled = true }
 
-      it "refreshes its candidates" do
+      it "refreshes the served candidates while retaining stale rows for inference" do
         expect { described_class.new.execute({}) }.to change {
-          PersonalizedFeed::TopicCandidate.where(interest:).pluck(:topic_id)
+          PersonalizedFeed::TopicCandidate.active.where(interest:).pluck(:topic_id)
         }.from([cached_topic.id]).to([matching_topic.id])
+
+        expect(
+          PersonalizedFeed::TopicCandidate.find_by(interest:, topic: cached_topic),
+        ).to have_attributes(active: false)
       end
     end
 

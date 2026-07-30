@@ -1,6 +1,8 @@
 en:
   site_settings:
     personalized_feed_enabled: "Enable the personalized topic feed for signed-in users. Cached candidates always exclude personal messages and read-restricted categories."
+    personalized_feed_allowed_groups: "Groups whose members can use the personalized feed. Use this for staged rollouts; other users never see the feed and are never profiled."
+    personalized_feed_impression_retention_days: "Number of days feed impression and click records are retained for the quality metrics dashboard."
     personalized_feed_candidate_limit: "Maximum number of public topic candidates cached for each interest."
     personalized_feed_cache_minutes: "Minimum age, in minutes, before an interest candidate cache is refreshed."
     personalized_feed_activity_lookback_days: "Number of days of topic views, likes, and replies used to infer interests."
