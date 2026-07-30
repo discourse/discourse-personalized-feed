@@ -41,5 +41,14 @@ RSpec.describe PersonalizedFeed::Candidates::Refresh do
         ),
       ).to eq(false)
     end
+
+    it "scores keyword matches below a perfect embedding match" do
+      result
+
+      candidate = PersonalizedFeed::TopicCandidate.find_by(interest:, topic: matching_topic)
+
+      expect(candidate.semantic_score).to eq(described_class::KEYWORD_MATCH_SCORE)
+      expect(candidate.semantic_score).to be < 1.0
+    end
   end
 end

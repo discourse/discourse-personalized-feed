@@ -4,7 +4,7 @@
 
 The vertical slice is complete when a signed-in user can:
 
-1. Open `/personalized` from Discourse navigation.
+1. Open `/personalized` from Discourse navigation and see a standard Discourse topic list.
 2. See a deduplicated mixture of generally Hot topics and topics relevant to their inferred
    interests.
 3. See a plain-language explanation for every recommendation.
@@ -61,7 +61,9 @@ administrator-review contract.
 Approved semantic interests use Discourse AI's selected topic embedding model when embeddings are
 enabled. The primary query and merged terms are each embedded as asymmetric queries, then searched
 against existing full-topic embeddings. When embeddings are unavailable, deterministic title and
-tag matching keeps the POC usable and makes the degraded behavior visible.
+tag matching keeps the POC usable and makes the degraded behavior visible. Keyword matches receive
+a fixed semantic score comparable to a strong embedding similarity, so interests refreshed by
+different modes rank on the same scale.
 
 Staff editorial candidates are public topics created by an administrator or moderator. Group
 candidates are public topics created by members of the configured group. Role lists are ordered by
@@ -117,6 +119,20 @@ still appear. Topics are deduplicated and ordered by feed score, then Hot score,
 Each result reports whether Hot, one or more interests, an editorial source, or a combination
 affected its position.
 
+## Delivery
+
+The feed is a standard Discourse topic list rather than a bespoke page. Ranking produces an
+ordered list of topic ids with per-topic reasons; `TopicQuery#list_personalized` pages over that
+list, re-applies Guardian visibility and eligibility through `TopicQuery`, and returns a normal
+`TopicList`. A `ListController#personalized` action serves `/personalized` with the standard
+topic-list contract (`TopicListSerializer`, `more_topics_url` pagination, crawler HTML), and the
+per-topic reasons ride along as a `personalized_reasons` attribute on each topic list item.
+
+The frontend reuses the core discovery components, so read tracking, unread badges, keyboard
+shortcuts, and theme customizations work unchanged. Reasons render as chips after each topic
+title. Interest preference controls live in a modal on the feed page, backed by a small
+interests endpoint that reports inferred and effective weights.
+
 ## Privacy and security
 
 - The feed and override endpoints require an authenticated user.
@@ -133,6 +149,8 @@ affected its position.
 
 - Expensive embedding and role searches run outside web requests.
 - Every interest refresh and feed request has a configurable hard result limit.
+- A feed request loads at most the feed size in cached candidates per interest and per editorial
+  source, so request cost does not grow with the cache limits.
 - Active-user inference runs in bounded batches and uses indexed user/time and candidate/topic
   lookups.
 - The request path performs no embedding inference and does not scan `topic_views` or

@@ -1,6 +1,6 @@
 personalized_feed:
   personalized_feed_enabled:
-    default: true
+    default: false
     client: true
   personalized_feed_candidate_limit:
     default: 50

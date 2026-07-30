@@ -4,6 +4,8 @@ RSpec.describe PersonalizedFeed::AdminController do
   fab!(:admin)
   fab!(:user)
 
+  before { SiteSetting.personalized_feed_enabled = true }
+
   describe "GET /admin/personalized-feed.json" do
     it "rejects a non-administrator" do
       sign_in(user)

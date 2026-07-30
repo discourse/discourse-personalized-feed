@@ -25,4 +25,16 @@ after_initialize do
     "discourse-personalized-feed",
     use_new_show_route: true,
   )
+
+  reloadable_patch do
+    Topic.prepend(PersonalizedFeed::TopicExtension)
+    TopicQuery.prepend(PersonalizedFeed::TopicQueryExtension)
+    ListController.prepend(PersonalizedFeed::ListControllerExtension)
+  end
+
+  add_to_serializer(
+    :topic_list_item,
+    :personalized_reasons,
+    include_condition: -> { object.personalized_reasons.present? },
+  ) { object.personalized_reasons }
 end

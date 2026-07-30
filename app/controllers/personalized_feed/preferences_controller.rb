@@ -5,6 +5,13 @@ module PersonalizedFeed
     requires_plugin PLUGIN_NAME
     requires_login
 
+    def index
+      render json: {
+               interests:
+                 serialize_data(UserInterests::Summary.call(current_user), InterestViewSerializer),
+             }
+    end
+
     def update
       UserInterests::UpdateOverride.call(
         service_params.deep_merge(

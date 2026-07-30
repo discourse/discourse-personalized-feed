@@ -5,6 +5,9 @@ module PersonalizedFeed
     class Refresh
       SEMANTIC_WEIGHT = 0.75
       HOT_WEIGHT = 0.25
+      # Comparable to a strong embedding similarity, so interests refreshed by keyword
+      # fallback rank on the same scale as interests refreshed by embeddings.
+      KEYWORD_MATCH_SCORE = 0.6
 
       def self.call(interest)
         new(interest).call
@@ -107,7 +110,7 @@ module PersonalizedFeed
           .order(Arel.sql("MAX(COALESCE(pf_hot.score, 0)) DESC, MAX(topics.bumped_at) DESC"))
           .limit(candidate_limit)
           .pluck("topics.id")
-          .map { |topic_id| [topic_id, 1.0] }
+          .map { |topic_id| [topic_id, KEYWORD_MATCH_SCORE] }
       end
 
       def similarity(distance, pg_function)

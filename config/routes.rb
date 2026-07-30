@@ -1,8 +1,7 @@
 # frozen_string_literal: true
 
 PersonalizedFeed::Engine.routes.draw do
-  get "/personalized" => "page#index"
-  get "/personalized-feed" => "feed#index"
+  get "/personalized-feed/interests" => "preferences#index"
   put "/personalized-feed/interests/:interest_id" => "preferences#update"
 
   get "/admin/plugins/discourse-personalized-feed/personalized-feed" => "admin#page"
@@ -19,4 +18,7 @@ PersonalizedFeed::Engine.routes.draw do
            "admin#destroy_editorial_source"
 end
 
-Discourse::Application.routes.draw { mount ::PersonalizedFeed::Engine, at: "" }
+Discourse::Application.routes.draw do
+  mount ::PersonalizedFeed::Engine, at: ""
+  get "personalized" => "list#personalized", :as => :personalized
+end

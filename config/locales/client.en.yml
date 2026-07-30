@@ -51,8 +51,7 @@ en:
           confirm_delete: "Delete the editorial source %{name}?"
       title: "For you"
       nav_title: "Your personalized topic feed"
-      description: "A mix of topics that are popular across the community and topics related to your interests."
-      recommended_topics: "Recommended topics"
+      tune: "Tune your feed"
       why_recommended: "Why this topic was recommended"
       your_interests: "Your interests"
       interests_description: "These weights come from your recent activity. Your choices always take priority."
@@ -66,22 +65,9 @@ en:
         hot: "Popular in the community"
         interest: "Because you're interested in %{name}"
         editorial: "Featured by %{name}"
-      stats:
-        views:
-          one: "%{count} view"
-          other: "%{count} views"
-        replies:
-          one: "%{count} reply"
-          other: "%{count} replies"
-        likes:
-          one: "%{count} like"
-          other: "%{count} likes"
       preferences:
         automatic: "Automatic"
         more: "More"
         less: "Less"
         preferred: "Always show"
         muted: "Hide"
-      empty:
-        title: "Your feed is warming up"
-        description: "Recent popular topics will appear after Hot scores and interest candidates have been refreshed."
