@@ -1,39 +1,77 @@
-import { eq } from "discourse/truth-helpers";
-import dIcon from "discourse/ui-kit/helpers/d-icon";
+import Component from "@glimmer/component";
+import { tracked } from "@glimmer/tracking";
+import { fn } from "@ember/helper";
+import { action } from "@ember/object";
+import { service } from "@ember/service";
+import { popupAjaxError } from "discourse/lib/ajax-error";
+import DButton from "discourse/ui-kit/d-button";
 import { i18n } from "discourse-i18n";
+import exposure from "../../modifiers/personalized-feed-exposure";
 
-const PersonalizedFeedReasons = <template>
-  {{#if @outletArgs.topic.personalized_reasons}}
-    <span
-      class="personalized-feed-reasons"
-      aria-label={{i18n "personalized_feed.why_recommended"}}
-    >
-      {{#each @outletArgs.topic.personalized_reasons as |reason|}}
-        <span class="personalized-feed-reasons__reason">
-          {{#if (eq reason.kind "hot")}}
-            {{dIcon "fire"}}
-            <span>{{i18n "personalized_feed.reasons.hot"}}</span>
-          {{else if (eq reason.kind "editorial")}}
-            {{dIcon "bullhorn"}}
-            <span>
-              {{i18n
-                "personalized_feed.reasons.editorial"
-                name=reason.interest_name
-              }}
-            </span>
-          {{else}}
-            {{dIcon "wand-magic-sparkles"}}
-            <span>
-              {{i18n
-                "personalized_feed.reasons.interest"
-                name=reason.interest_name
-              }}
-            </span>
-          {{/if}}
-        </span>
-      {{/each}}
-    </span>
-  {{/if}}
-</template>;
+export default class PersonalizedFeedReasons extends Component {
+  @service personalizedFeedTracker;
+  @service router;
 
-export default PersonalizedFeedReasons;
+  @tracked saving = false;
+
+  get topic() {
+    return this.args.outletArgs.topic;
+  }
+
+  get isFeed() {
+    return (
+      this.router.currentRouteName === "personalized" &&
+      this.topic.personalized_snapshot
+    );
+  }
+
+  get reason() {
+    const kind = this.topic.personalized_reasons?.[0]?.kind || "fresh";
+    return i18n(`personalized_feed.reasons.${kind}`);
+  }
+
+  @action
+  async feedback(mode, event) {
+    event?.stopPropagation();
+    this.saving = true;
+    try {
+      await this.personalizedFeedTracker.feedback(this.topic.id, mode);
+    } catch (error) {
+      popupAjaxError(error);
+    } finally {
+      this.saving = false;
+    }
+  }
+
+  <template>
+    {{#if this.isFeed}}
+      <span
+        class="personalized-feed-reasons"
+        data-pf-topic-id={{this.topic.id}}
+        data-pf-snapshot={{this.topic.personalized_snapshot}}
+        {{exposure this.personalizedFeedTracker this.topic}}
+      >
+        <span>{{this.reason}}</span>
+        <DButton
+          @label="personalized_feed.more"
+          @action={{fn this.feedback "more"}}
+          @disabled={{this.saving}}
+          class="btn-flat"
+        />
+        <DButton
+          @label="personalized_feed.less"
+          @action={{fn this.feedback "less"}}
+          @disabled={{this.saving}}
+          class="btn-flat"
+        />
+        <DButton
+          @icon="xmark"
+          @title="personalized_feed.dismiss"
+          @action={{fn this.feedback "dismiss"}}
+          @disabled={{this.saving}}
+          class="btn-flat personalized-feed-dismiss"
+        />
+      </span>
+    {{/if}}
+  </template>
+}

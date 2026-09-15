@@ -1,18 +1,13 @@
 # frozen_string_literal: true
-
 module Jobs
   class PersonalizedFeedCleanup < ::Jobs::Scheduled
     every 1.day
     sidekiq_options queue: "low"
-    cluster_concurrency 1
-
     def execute(args)
-      return if !SiteSetting.personalized_feed_enabled
-
-      PersonalizedFeed::Impression.where(
-        "created_at < ?",
-        SiteSetting.personalized_feed_impression_retention_days.days.ago,
-      ).delete_all
+      # Retention continues even when recommendation serving is disabled.
+      PersonalizedFeed::Session.where("created_at < ?", 30.days.ago).delete_all
+      PersonalizedFeed::Event.where("created_at < ?", 30.days.ago).delete_all
+      PersonalizedFeed::Engagement.where("day < ?", 30.days.ago.to_date).delete_all
     end
   end
 end

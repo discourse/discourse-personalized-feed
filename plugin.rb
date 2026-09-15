@@ -1,39 +1,39 @@
 # frozen_string_literal: true
-
 # name: discourse-personalized-feed
-# about: A transparent personalized topic feed driven by user activity and administrator-approved interests
-# version: 0.1.0
+# about: A native topic feed using local reading activity and existing topic embeddings
+# version: 0.2.0
 # authors: Discourse
 # url: https://github.com/discourse/discourse-personalized-feed
-# required_version: 3.5.0
+# required_version: 2026.6.0-latest
 
 enabled_site_setting :personalized_feed_enabled
-
 module ::PersonalizedFeed
   PLUGIN_NAME = "discourse-personalized-feed"
   OPTED_OUT_FIELD = "personalized_feed_opted_out"
-
   def self.enabled_for?(user)
-    return false if !SiteSetting.personalized_feed_enabled
-    return false if !user
-    user.in_any_groups?(SiteSetting.personalized_feed_allowed_groups_map)
+    SiteSetting.personalized_feed_enabled && user &&
+      user.in_any_groups?(SiteSetting.personalized_feed_allowed_groups_map)
   end
 
   def self.opted_out?(user)
-    return false if !user
-    !!user.custom_fields[OPTED_OUT_FIELD]
-  end
-
-  def self.opted_out_user_ids
-    UserCustomField.where(name: OPTED_OUT_FIELD, value: "t").select(:user_id)
+    !!user&.custom_fields&.[](OPTED_OUT_FIELD)
   end
 end
-
 require_relative "lib/personalized_feed/engine"
-
 register_asset "stylesheets/common/personalized-feed.scss"
 register_svg_icon "wand-magic-sparkles"
-register_svg_icon "bullhorn"
+
+# Native topic-list mode; homepage placement is optional, on core versions
+# exposing the homepage registry. The canonical URL always remains available.
+if respond_to?(:register_homepage)
+  register_homepage(
+    "personalized",
+    name: "personalized_feed.title",
+    path: "/personalized",
+    route: "list#personalized",
+    anonymous: false,
+  )
+end
 
 after_initialize do
   add_admin_route(
@@ -41,28 +41,31 @@ after_initialize do
     "discourse-personalized-feed",
     use_new_show_route: true,
   )
-
   register_user_custom_field_type(PersonalizedFeed::OPTED_OUT_FIELD, :boolean)
-
   reloadable_patch do
     Topic.prepend(PersonalizedFeed::TopicExtension)
     TopicQuery.prepend(PersonalizedFeed::TopicQueryExtension)
     ListController.prepend(PersonalizedFeed::ListControllerExtension)
+    PostTiming.singleton_class.prepend(PersonalizedFeed::PostTimingExtension)
   end
-
   add_to_serializer(
     :topic_list_item,
     :personalized_reasons,
     include_condition: -> { object.personalized_reasons.present? },
   ) { object.personalized_reasons }
-
+  add_to_serializer(
+    :topic_list_item,
+    :personalized_snapshot,
+    include_condition: -> { object.personalized_snapshot.present? },
+  ) { object.personalized_snapshot }
   add_to_serializer(:current_user, :can_use_personalized_feed) do
-    PersonalizedFeed.enabled_for?(object)
+    !!PersonalizedFeed.enabled_for?(object)
   end
-
   on(:user_destroyed) do |user|
-    PersonalizedFeed::UserInterest.where(user_id: user.id).delete_all
-    PersonalizedFeed::UserInterestOverride.where(user_id: user.id).delete_all
-    PersonalizedFeed::Impression.where(user_id: user.id).delete_all
+    PersonalizedFeed::Engagement.where(user_id: user.id).delete_all
+    PersonalizedFeed::Feedback.where(user_id: user.id).delete_all
+    PersonalizedFeed::Event.where(user_id: user.id).delete_all
+    PersonalizedFeed::Session.where(user_id: user.id).delete_all
+    PersonalizedFeed::Feed::Snapshot.invalidate(user.id)
   end
 end

@@ -1,14 +1,15 @@
 import Controller from "@ember/controller";
 import { action } from "@ember/object";
 import { service } from "@ember/service";
-import { ajax } from "discourse/lib/ajax";
+import { popupAjaxError } from "discourse/lib/ajax-error";
 import BulkSelectHelper from "discourse/lib/bulk-select-helper";
-import PersonalizedFeedInterestsModal from "../components/personalized-feed-interests-modal";
+import PersonalizedFeedPreferencesModal from "../components/personalized-feed-preferences-modal";
 
 export default class PersonalizedController extends Controller {
   @service currentUser;
   @service modal;
   @service router;
+  @service personalizedFeedTracker;
 
   bulkSelectHelper = new BulkSelectHelper(this);
 
@@ -18,23 +19,38 @@ export default class PersonalizedController extends Controller {
 
   @action
   async tuneFeed() {
-    await this.modal.show(PersonalizedFeedInterestsModal);
+    await this.modal.show(PersonalizedFeedPreferencesModal);
     this.router.refresh();
   }
 
   @action
   trackTopicClick(event) {
-    const link = event.target.closest(".raw-topic-link, a.title");
-    const topicId = link?.closest("[data-topic-id]")?.dataset.topicId;
-
-    if (!topicId) {
+    if (event.type === "auxclick" && event.button !== 1) {
       return;
     }
+    const link = event.target.closest(".raw-topic-link, a.title");
+    const evidence = link
+      ?.closest(".topic-list-item")
+      ?.querySelector("[data-pf-topic-id]");
+    if (evidence) {
+      this.personalizedFeedTracker.record(
+        Number(evidence.dataset.pfTopicId),
+        evidence.dataset.pfSnapshot,
+        "opened"
+      );
+      this.personalizedFeedTracker.flush();
+    }
+  }
 
-    // Fire-and-forget: attribution must never delay or block navigation.
-    ajax("/personalized-feed/impressions/click", {
-      type: "POST",
-      data: { topic_id: topicId },
-    }).catch(() => {});
+  @action
+  async undoDismiss() {
+    try {
+      await this.personalizedFeedTracker.feedback(
+        this.personalizedFeedTracker.lastDismissed,
+        "undo"
+      );
+    } catch (error) {
+      popupAjaxError(error);
+    }
   }
 }

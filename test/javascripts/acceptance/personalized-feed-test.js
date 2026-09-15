@@ -1,129 +1,101 @@
-import { click, findAll, visit } from "@ember/test-helpers";
+import { click, visit } from "@ember/test-helpers";
 import { test } from "qunit";
 import { cloneJSON } from "discourse/lib/object";
 import DiscoveryFixtures from "discourse/tests/fixtures/discovery-fixtures";
 import { acceptance } from "discourse/tests/helpers/qunit-helpers";
 
-let submittedMode;
-let submittedOptOut;
-
+let feedback;
+let disabled;
+let issuedTopic;
 acceptance("Personalized feed", function (needs) {
   needs.user({ can_use_personalized_feed: true });
   needs.settings({ personalized_feed_enabled: true });
-
   needs.hooks.beforeEach(() => {
-    submittedMode = null;
-    submittedOptOut = null;
+    feedback = null;
+    disabled = false;
   });
-
   needs.pretender((server, helper) => {
     server.get("/personalized.json", () => {
       const fixture = cloneJSON(DiscoveryFixtures["/latest.json"]);
       fixture.topic_list.topics = fixture.topic_list.topics.slice(0, 2);
-      fixture.topic_list.topics[0].personalized_reasons = [
-        {
-          kind: "interest",
-          interest_id: 1,
-          interest_name: "iPhone",
-          contribution: 0.72,
-        },
-        { kind: "editorial", interest_name: "Staff picks", contribution: 0.5 },
-      ];
-      fixture.topic_list.topics[1].personalized_reasons = [
-        { kind: "hot", contribution: 0.4 },
-      ];
+      issuedTopic = fixture.topic_list.topics[0].id;
+      for (const topic of fixture.topic_list.topics) {
+        topic.personalized_reasons = [{ kind: "semantic" }];
+        topic.personalized_snapshot = "a".repeat(32);
+      }
+      if (feedback?.mode === "dismiss") {
+        fixture.topic_list.topics = fixture.topic_list.topics.filter(
+          (topic) => topic.id !== Number(feedback.topicId)
+        );
+      }
+      fixture.topic_list.more_topics_url = null;
       return helper.response(fixture);
     });
-
-    server.get("/personalized-feed/interests.json", () => {
-      return helper.response({
-        interests: [
+    server.post("/personalized-feed/events", () => [204, {}, ""]);
+    server.put("/personalized-feed/feedback/:topicId", (request) => {
+      feedback = {
+        topicId: request.params.topicId,
+        mode: new URLSearchParams(request.requestBody).get("mode"),
+      };
+      return helper.response({ success: "OK" });
+    });
+    server.get("/personalized-feed/preferences.json", () =>
+      helper.response({
+        personalization_disabled: disabled,
+        embeddings_available: true,
+        seeds: [
           {
-            id: 1,
-            name: "iPhone",
-            slug: "iphone",
-            kind: "semantic",
-            inferred_weight: 65,
-            effective_weight: 65,
-            preference: "automatic",
+            id: issuedTopic,
+            title: "A discussion I read",
+            excluded: feedback?.mode === "exclude_seed",
           },
         ],
-        personalization_disabled: false,
-      });
-    });
-
-    server.put("/personalized-feed/interests/1.json", (request) => {
-      submittedMode = new URLSearchParams(request.requestBody).get("mode");
-      return helper.response({ success: "OK", mode: submittedMode });
-    });
-
-    server.put("/personalized-feed/opt-out.json", (request) => {
-      submittedOptOut = new URLSearchParams(request.requestBody).get(
-        "disabled"
-      );
-      return helper.response({ success: "OK", disabled: submittedOptOut });
+      })
+    );
+    server.put("/personalized-feed/opt-out", (request) => {
+      disabled =
+        new URLSearchParams(request.requestBody).get("disabled") === "true";
+      return helper.response({ success: "OK" });
     });
   });
 
-  test("renders the standard topic list with recommendation reasons", async function (assert) {
+  test("renders a native list with honest semantic explanations", async function (assert) {
     await visit("/personalized");
-
+    assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
     assert
-      .dom(".topic-list .topic-list-item")
-      .exists({ count: 2 }, "renders recommendations as topic list rows");
-    assert
-      .dom(".topic-list-item:nth-child(1) .personalized-feed-reasons")
-      .includesText(
-        "Because you're interested in iPhone",
-        "explains the interest contribution"
-      )
-      .includesText(
-        "Featured by Staff picks",
-        "identifies editorial promotion separately"
-      );
-    assert
-      .dom(".topic-list-item:nth-child(2) .personalized-feed-reasons")
-      .includesText(
-        "Popular in the community",
-        "explains the Hot contribution"
-      );
+      .dom(".personalized-feed-reasons")
+      .includesText("Related to discussions you engaged with");
+    assert.dom(".personalized-feed-reasons").doesNotIncludeText("% match");
   });
 
-  test("adjusts interest preferences from the tune modal", async function (assert) {
+  test("dismisses and restores a topic", async function (assert) {
+    await visit("/personalized");
+    await click(".personalized-feed-dismiss");
+    assert.strictEqual(feedback.mode, "dismiss");
+    assert.dom(".topic-list .topic-list-item").exists({ count: 1 });
+    await click(".personalized-feed-undo button");
+    assert.strictEqual(feedback.mode, "undo");
+    assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
+  });
+
+  test("lets a user exclude evidence and turn personalization off", async function (assert) {
     await visit("/personalized");
     await click(".personalized-feed-tune");
-
     assert
-      .dom(".personalized-feed-interests-modal [data-interest='iphone']")
-      .includesText("65% match", "renders the effective interest weight");
+      .dom(".personalized-feed-preferences")
+      .includesText("A discussion I read");
+    await click(".personalized-feed-preferences li button");
+    assert.strictEqual(feedback.mode, "exclude_seed");
+    await click(".personalized-feed-preferences input[type='checkbox']");
+    assert.true(disabled);
     assert
-      .dom("[data-interest='iphone'] button.is-selected")
-      .hasText("Automatic", "identifies the active preference");
-
-    const hideButton = findAll("[data-interest='iphone'] button").find(
-      (button) => button.textContent.trim() === "Hide"
-    );
-    await click(hideButton);
-
-    assert.strictEqual(submittedMode, "muted", "submits the selected override");
+      .dom(".personalized-feed-preferences")
+      .includesText("Core Discourse reading history is unchanged");
   });
-
-  test("turns personalization off from the tune modal", async function (assert) {
+  test("does not keep feed tracking or controls on Latest", async function (assert) {
     await visit("/personalized");
-    await click(".personalized-feed-tune");
-
-    await click(".personalized-feed-interests-modal__opt-out input");
-
-    assert.strictEqual(
-      submittedOptOut,
-      "true",
-      "submits the opt-out preference"
-    );
-    assert
-      .dom(".personalized-feed-interests-modal [data-interest='iphone']")
-      .doesNotExist("hides interest controls while personalization is off");
-    assert
-      .dom(".personalized-feed-interests-modal__opt-out-description")
-      .exists("explains what the feed shows instead");
+    assert.dom(".personalized-feed-reasons").exists();
+    await visit("/latest");
+    assert.dom(".personalized-feed-reasons").doesNotExist();
   });
 });

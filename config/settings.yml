@@ -7,53 +7,9 @@ personalized_feed:
     type: group_list
     allow_any: false
     refresh: true
-  personalized_feed_impression_retention_days:
-    default: 90
-    min: 7
-    max: 365
-  personalized_feed_candidate_limit:
-    default: 50
-    min: 10
-    max: 200
-  personalized_feed_cache_minutes:
-    default: 15
-    min: 5
-    max: 1440
-  personalized_feed_activity_lookback_days:
-    default: 30
-    min: 1
-    max: 365
-  personalized_feed_active_user_days:
-    default: 30
-    min: 1
-    max: 365
-  personalized_feed_hot_blend_percent:
-    default: 35
-    min: 0
-    max: 100
   personalized_feed_excluded_categories:
     default: ""
     type: category_list
   personalized_feed_excluded_tags:
     default: ""
     type: tag_list
-  personalized_feed_discovery_lookback_days:
-    default: 90
-    min: 14
-    max: 365
-  personalized_feed_discovery_proposal_limit:
-    default: 25
-    min: 5
-    max: 100
-  personalized_feed_discovery_min_topics:
-    default: 3
-    min: 2
-    max: 100
-  personalized_feed_discovery_min_users:
-    default: 3
-    min: 2
-    max: 1000
-  personalized_feed_max_interests:
-    default: 50
-    min: 5
-    max: 200

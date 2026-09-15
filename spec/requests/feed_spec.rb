@@ -1,0 +1,162 @@
+# frozen_string_literal: true
+RSpec.describe "Activity-based personalized topic list" do
+  fab!(:user) { Fabricate(:user, refresh_auto_groups: true) }
+  fab!(:topic, :topic_with_op)
+
+  before do |example|
+    SiteSetting.personalized_feed_enabled = true
+    SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
+    sign_in(user) unless example.metadata[:anonymous]
+  end
+
+  def topics
+    response.parsed_body.dig("topic_list", "topics")
+  end
+
+  def ranked(*records)
+    records.map do |t|
+      { topic_id: t.id, category_id: t.category_id, score: 1.0, source: "semantic" }
+    end
+  end
+
+  it "delivers a standard list without embeddings or an interest catalog" do
+    get "/personalized.json"
+    expect(response.status).to eq(200)
+    expect(topics.map { |t| t["id"] }).to include(topic.id)
+    expect(topics.first["personalized_snapshot"]).to be_present
+    expect(PersonalizedFeed::Event.where(user:).count).to eq(topics.length)
+    expect(PersonalizedFeed::Event.where.not(exposed_at: nil)).to be_empty
+    expect(PersonalizedFeed::Engagement.count).to eq(0)
+  end
+
+  it "gates access" do
+    SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:staff].to_s
+    get "/personalized.json"
+    expect(response.status).to eq(404)
+  end
+
+  it "requires login", anonymous: true do
+    get "/personalized.json"
+    expect(response.status).to eq(403)
+  end
+
+  it "backfills filtered first-page rows and keeps an immutable cursor across pages" do
+    TopicQuery.any_instance.stubs(:per_page_setting).returns(2)
+    private_topic =
+      Fabricate(:topic_with_op, category: Fabricate(:private_category, group: Fabricate(:group)))
+    muted = Fabricate(:topic_with_op)
+    TopicUser.change(user.id, muted.id, notification_level: TopicUser.notification_levels[:muted])
+    second = Fabricate(:topic_with_op)
+    third = Fabricate(:topic_with_op)
+    PersonalizedFeed::Feed::Build
+      .expects(:call)
+      .once
+      .returns(ranked(private_topic, muted, topic, second, third))
+    get "/personalized.json"
+    expect(response.status).to eq(200)
+    expect(topics.map { |t| t["id"] }).to eq([topic.id, second.id])
+    url = response.parsed_body.dig("topic_list", "more_topics_url")
+    expect(url).to include("cursor=4")
+    get url
+    expect(response.status).to eq(200)
+    expect(topics.map { |t| t["id"] }).to eq([third.id])
+    expect(response.parsed_body.dig("topic_list", "more_topics_url")).to be_nil
+  end
+
+  it "rechecks permission after a snapshot is created" do
+    snapshot = PersonalizedFeed::Feed::Snapshot.fetch(user)
+    topic.update!(category: Fabricate(:private_category, group: Fabricate(:group)))
+    get "/personalized.json", params: { snapshot: snapshot[:token] }
+    expect(topics).to be_empty
+  end
+
+  it "does not let another user reuse a snapshot" do
+    token = PersonalizedFeed::Feed::Snapshot.fetch(Fabricate(:user))[:token]
+    get "/personalized.json", params: { snapshot: token }
+    expect(response.status).to eq(404)
+  end
+
+  it "requires refresh when the snapshot expires instead of mixing rankings" do
+    get "/personalized.json", params: { snapshot: "a" * 32, cursor: 1 }
+    expect(response.status).to eq(404)
+  end
+
+  it "records only issued exposures, idempotently, without learning from them" do
+    get "/personalized.json"
+    snapshot = topics.first["personalized_snapshot"]
+    payload = { events: [{ topic_id: topic.id, snapshot:, kind: "exposed" }] }
+    2.times { post "/personalized-feed/events.json", params: payload }
+    expect(response.status).to eq(204)
+    expect(PersonalizedFeed::Event.where.not(exposed_at: nil).count).to eq(1)
+    expect(PersonalizedFeed::Engagement.count).to eq(0)
+    post "/personalized-feed/events.json",
+         params: {
+           events: [{ topic_id: topic.id, snapshot: "forged", kind: "opened" }],
+         }
+    expect(PersonalizedFeed::Event.where.not(opened_at: nil).count).to eq(0)
+    post "/personalized-feed/events.json",
+         params: {
+           events: [{ topic_id: topic.id, snapshot:, kind: "opened" }],
+         }
+    expect(PersonalizedFeed::Event.where.not(opened_at: nil).count).to eq(1)
+  end
+
+  it "dismisses a topic across every source and supports undo" do
+    put "/personalized-feed/feedback/#{topic.id}.json", params: { mode: "dismiss" }
+    expect(response.status).to eq(200)
+    get "/personalized.json"
+    expect(topics.map { |t| t["id"] }).not_to include(topic.id)
+    put "/personalized-feed/feedback/#{topic.id}.json", params: { mode: "undo" }
+    get "/personalized.json"
+    expect(topics.map { |t| t["id"] }).to include(topic.id)
+  end
+
+  it "does not accept feedback on private topics" do
+    private_topic =
+      Fabricate(:topic_with_op, category: Fabricate(:private_category, group: Fabricate(:group)))
+    put "/personalized-feed/feedback/#{private_topic.id}.json", params: { mode: "dismiss" }
+    expect(response.status).to eq(404)
+  end
+
+  it "deletes reading evidence and invalidates snapshots on opt-out" do
+    PersonalizedFeed::Activity::RecordReading.call(
+      user_id: user.id,
+      topic_id: topic.id,
+      msecs: 30_000,
+    )
+    token = PersonalizedFeed::Feed::Snapshot.fetch(user)[:token]
+    put "/personalized-feed/opt-out.json", params: { disabled: true }
+    expect(response.status).to eq(200)
+    expect(PersonalizedFeed::Engagement.where(user:)).to be_empty
+    get "/personalized.json", params: { snapshot: token }
+    expect(response.status).to eq(404)
+    get "/personalized-feed/preferences.json"
+    expect(response.parsed_body["personalization_disabled"]).to eq(true)
+    expect(response.parsed_body["seeds"]).to be_empty
+    put "/personalized-feed/opt-out.json", params: { disabled: false }
+    expect(response.status).to eq(200)
+    expect(PersonalizedFeed.opted_out?(user.reload)).to eq(false)
+  end
+  it "rejects malformed and oversized event batches" do
+    post "/personalized-feed/events.json", params: { events: ["not-an-event"] }
+    expect(response.status).to eq(400)
+    post "/personalized-feed/events.json", params: { events: Array.new(51) { { kind: "exposed" } } }
+    expect(response.status).to eq(400)
+  end
+
+  it "keeps feedback independent and exposes eligible evidence only" do
+    put "/personalized-feed/feedback/#{topic.id}.json", params: { mode: "more" }
+    expect(response.status).to eq(200)
+    get "/personalized-feed/preferences.json"
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["seeds"].map { |seed| seed["id"] }).to include(topic.id)
+    put "/personalized-feed/feedback/#{topic.id}.json", params: { mode: "exclude_seed" }
+    feedback = PersonalizedFeed::Feedback.find_by(user:, topic:)
+    expect(feedback.affinity).to eq(1)
+    expect(feedback.excluded_seed).to eq(true)
+    get "/personalized-feed/preferences.json"
+    expect(response.parsed_body["seeds"].first["excluded"]).to eq(true)
+    put "/personalized-feed/feedback/#{topic.id}.json", params: { mode: "automatic" }
+    expect(feedback.reload.affinity).to eq(0)
+  end
+end
