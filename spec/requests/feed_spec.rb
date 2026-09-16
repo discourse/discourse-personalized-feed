@@ -24,9 +24,9 @@ RSpec.describe "Activity-based personalized topic list" do
     expect(response.status).to eq(200)
     expect(topics.map { |t| t["id"] }).to include(topic.id)
     expect(topics.first["personalized_snapshot"]).to be_present
-    expect(PersonalizedFeed::Event.where(user:).count).to eq(topics.length)
-    expect(PersonalizedFeed::Event.where.not(exposed_at: nil)).to be_empty
-    expect(PersonalizedFeed::Engagement.count).to eq(0)
+    expect(PersonalizedFeed::Feed::Metrics.summary[:served]).to eq(topics.length)
+    expect(PersonalizedFeed::Feed::Metrics.summary[:exposed]).to eq(0)
+    expect(PersonalizedFeed::State.read(user.id, "pending", {})).to be_empty
   end
 
   it "gates access" do
@@ -71,7 +71,8 @@ RSpec.describe "Activity-based personalized topic list" do
   end
 
   it "does not let another user reuse a snapshot" do
-    token = PersonalizedFeed::Feed::Snapshot.fetch(Fabricate(:user))[:token]
+    token =
+      PersonalizedFeed::Feed::Snapshot.fetch(Fabricate(:user, refresh_auto_groups: true))[:token]
     get "/personalized.json", params: { snapshot: token }
     expect(response.status).to eq(404)
   end
@@ -87,18 +88,18 @@ RSpec.describe "Activity-based personalized topic list" do
     payload = { events: [{ topic_id: topic.id, snapshot:, kind: "exposed" }] }
     2.times { post "/personalized-feed/events.json", params: payload }
     expect(response.status).to eq(204)
-    expect(PersonalizedFeed::Event.where.not(exposed_at: nil).count).to eq(1)
-    expect(PersonalizedFeed::Engagement.count).to eq(0)
+    expect(PersonalizedFeed::Feed::Metrics.summary[:exposed]).to eq(1)
+    expect(PersonalizedFeed::State.read(user.id, "pending", {})).to be_empty
     post "/personalized-feed/events.json",
          params: {
            events: [{ topic_id: topic.id, snapshot: "forged", kind: "opened" }],
          }
-    expect(PersonalizedFeed::Event.where.not(opened_at: nil).count).to eq(0)
+    expect(PersonalizedFeed::Feed::Metrics.summary[:opened]).to eq(0)
     post "/personalized-feed/events.json",
          params: {
            events: [{ topic_id: topic.id, snapshot:, kind: "opened" }],
          }
-    expect(PersonalizedFeed::Event.where.not(opened_at: nil).count).to eq(1)
+    expect(PersonalizedFeed::Feed::Metrics.summary[:opened]).to eq(1)
   end
 
   it "dismisses a topic across every source and supports undo" do
@@ -119,6 +120,7 @@ RSpec.describe "Activity-based personalized topic list" do
   end
 
   it "deletes reading evidence and invalidates snapshots on opt-out" do
+    PersonalizedFeed::State.activate(user)
     PersonalizedFeed::Activity::RecordReading.call(
       user_id: user.id,
       topic_id: topic.id,
@@ -127,7 +129,7 @@ RSpec.describe "Activity-based personalized topic list" do
     token = PersonalizedFeed::Feed::Snapshot.fetch(user)[:token]
     put "/personalized-feed/opt-out.json", params: { disabled: true }
     expect(response.status).to eq(200)
-    expect(PersonalizedFeed::Engagement.where(user:)).to be_empty
+    expect(PersonalizedFeed::State.read(user.id, "pending", {})).to be_empty
     get "/personalized.json", params: { snapshot: token }
     expect(response.status).to eq(404)
     get "/personalized-feed/preferences.json"

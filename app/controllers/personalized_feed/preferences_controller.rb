@@ -30,10 +30,9 @@ module PersonalizedFeed
       disabled = disabled == true || disabled == "true"
       User.transaction do
         user = User.lock.find(current_user.id)
-        Feed::Snapshot.invalidate(user.id)
         user.custom_fields[PersonalizedFeed::OPTED_OUT_FIELD] = disabled
         user.save_custom_fields
-        Engagement.where(user_id: user.id).delete_all if disabled
+        State.invalidate(user.id, opted_out: disabled)
       end
       Feed::Prepare.enqueue(current_user.id) unless disabled
       render json: success_json

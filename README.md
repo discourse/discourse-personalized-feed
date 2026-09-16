@@ -1,62 +1,82 @@
 # Discourse personalized feed
 
-A native **For you** topic list powered by this community's reading activity and existing
-Discourse AI topic embeddings. No interest catalog, category-name taxonomy, cross-site activity,
-per-site model training, or LLM calls on the feed path.
-
-This is an **experimental, staff-gated implementation**, not a claim of measured recommendation
-quality or production readiness.
+A native **For you** topic list powered by this community's activity and existing Discourse AI
+embeddings. No named interest catalog, cross-site activity, per-site training, or remote
+inference in a feed request. Experimental and staff-gated; ranking quality is not yet validated
+on a real community.
 
 ## Setup
 
-1. Install the plugin and migrate the database.
-2. Enable `personalized_feed_enabled`. Access defaults to staff; widen
-   `personalized_feed_allowed_groups` deliberately.
-3. Configure Discourse AI topic embeddings for semantic recommendations. Without them the list
-   still works, using popular and recently active public discussions.
-4. Open `/personalized` or **For you** in navigation. Recent meaningful reading and likes/replies
-   supply initial evidence; background jobs prepare semantic neighbors. A cold first visit can
-   show the fallback; refresh after preparation finishes.
-5. **Tune your feed** lets users exclude individual discussions from their evidence and opt out.
-   Rows offer more/less like this and dismissal with Undo.
+1. Install and migrate; enable `personalized_feed_enabled`.
+2. Access defaults to staff. Widen `personalized_feed_allowed_groups` deliberately.
+3. Configure Discourse AI topic embeddings for semantic recommendations. Without them,
+   Hot/recent discussions remain available.
+4. Open `/personalized` or **For you**. A cold visit uses the fallback while a background job
+   prepares recommendations from existing activity. A later ordinary visit/refresh uses them;
+   there is no live refresh, polling, or "recommendations ready" prompt.
+5. Rows offer more/less like this and dismissal with Undo. **Tune your feed** supports evidence
+   exclusion/restoration and personalization opt-out.
 
-On core versions with the plugin homepage registry, **For you** can also be selected as the
-site homepage. It remains a topic-list mode, not a standalone homepage application. Anonymous
-visitors use core's homepage fallback; authenticated users outside the rollout group fall back
-to Latest at `/`.
+On core versions with the plugin homepage registry, admins can select this topic list as the
+homepage. The canonical feed URL remains available. Ineligible authenticated users fall back
+to Latest at `/`; anonymous visitors use core's homepage fallback.
 
-The admin plugin page distinguishes feed visits, served rows, actual viewport exposures, and
-opens. It flags unavailable embeddings and recent background retrieval errors.
+## Bounded state, not interaction ledgers
+
+Only explicit user feedback is stored durably in plugin database tables. Rebuildable state is
+held in site-namespaced Redis with fixed per-user limits:
+
+| State | Limit | Expiry |
+| --- | --- | --- |
+| Inferred profile | 48 evidence topics | 30 days since feed activation |
+| Coalesced pending activity | 64 topics | 24 hours since last accepted increment |
+| Prepared recommendations | 300 candidates | 1 hour |
+| Recent exposure history | 200 topics | 7 days |
+| Feed snapshots | 3, each up to 300 compact rows | 30 minutes |
+
+Reading collection requires a feed visit within the preceding 24 hours. Merely belonging to an
+allowed group does not start collection. Reading callbacks update a capped Redis buffer; they
+perform no plugin SQL write and enqueue no job. Existing core read tracking remains unchanged.
+
+Preparation is driven by feed use/explicit feedback, coalesced, and separated by at least five
+minutes. Worker leases prevent concurrent preparation for one user and limit an instance to two
+preparations. Vector queries have a two-second statement timeout. Busy/failed preparation does
+not block serving the fallback.
+
+Visits, served rows, exposures, and opens are short-lived daily aggregate counters, not per-row
+SQL events. Approximate unique visitor counts use namespaced HyperLogLog keys. Counts are
+best-effort diagnostics, not billing-grade analytics or proof of engagement lift.
 
 ## Scope and privacy
 
-- Public categories only, including when the viewer has access to private categories.
-- Topic visibility, category/tag exclusions, and user mutes are rechecked at delivery.
-- Reading evidence and feed telemetry are retained for 30 days; explicit feedback persists.
-- Disabling personalization deletes plugin reading aggregates, invalidates candidate/snapshot
-  caches, and stops new reading capture. Core Discourse reading history is unchanged. Re-enabling
-  may bootstrap from that history. Feed exposure/open telemetry continues for repetition control
-  and aggregate diagnostics while using the non-personalized feed.
-- No content is sent for new embedding/LLM inference by this plugin. It queries vectors already
-  stored by the site's existing Discourse AI configuration.
+- Public categories only, with current visibility, mutes, exclusions and dismissal checked at
+  delivery. Buffered IDs are filtered before becoming profile evidence or semantic seeds.
+- Opt-out clears buffered activity and inferred profile, invalidates prepared results and
+  snapshots, and prevents in-flight work from republishing them. Explicit feedback persists.
+- Core Discourse reading history is unchanged. Re-enabling can bootstrap from it again.
+- Exposure state and aggregate diagnostics still operate for the non-personalized feed.
+- Redis eviction safely loses derived state: a cold fallback/bootstrap is preferable to
+  requiring permanent interaction history. Expired/evicted snapshots require a fresh feed visit.
+- Existing embedding generation/provider configuration remains Discourse AI's responsibility;
+  this plugin requests no new inference.
 
-**Upgrade from the original PR #9 prototype:** a post-deployment migration removes its old
-catalog, editorial sources, inferred weights, overrides, and served-only impressions. This is
-intentional replacement, not an attempt to translate named interests into semantic evidence.
-Back up any prototype configuration you want to preserve before migrating. The user's existing
-personalization opt-out is retained.
+## Upgrade from earlier PR #9 prototypes
 
-See [architecture](docs/architecture.md) and [remaining release work](docs/roadmap.md).
+Post-deployment migrations remove both the original named-interest catalog and the later
+reading/session/event ledgers. This is intentional replacement, not historical data conversion.
+Back up prototype data before migrating if you need it. Durable topic feedback and the user's
+opt-out preference are retained. Previous short-lived caches expire naturally.
 
-## Tests
+See [architecture](docs/architecture.md), [release gates](docs/roadmap.md), and
+[local performance probe](docs/performance.md).
 
-From the Discourse checkout with this plugin installed and databases migrated:
+## Verification
+
+From the Discourse checkout with the plugin installed and databases migrated:
 
 ```sh
 LOAD_PLUGINS=1 bundle exec rspec plugins/discourse-personalized-feed/spec
 LOAD_PLUGINS=1 bin/qunit --standalone --target discourse-personalized-feed
+# Optional, slower fixture-based cost probe (not a production benchmark):
+LOAD_PLUGINS=1 bundle exec rspec plugins/discourse-personalized-feed/benchmarks/feed_spec.rb
 ```
-
-The embedding integration tests use actual pgvector queries with deterministic stored vectors;
-they make no provider API requests. Browser tests cover the standard topic list, dismissal/Undo,
-excluded evidence, opt-out, and sustained viewport exposure.

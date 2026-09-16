@@ -62,10 +62,7 @@ after_initialize do
     !!PersonalizedFeed.enabled_for?(object)
   end
   on(:user_destroyed) do |user|
-    PersonalizedFeed::Engagement.where(user_id: user.id).delete_all
     PersonalizedFeed::Feedback.where(user_id: user.id).delete_all
-    PersonalizedFeed::Event.where(user_id: user.id).delete_all
-    PersonalizedFeed::Session.where(user_id: user.id).delete_all
-    PersonalizedFeed::Feed::Snapshot.invalidate(user.id)
+    PersonalizedFeed::State.clear(user.id)
   end
 end

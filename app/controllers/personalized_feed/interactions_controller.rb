@@ -18,21 +18,7 @@ module PersonalizedFeed
             event[:snapshot].match?(/\A[0-9a-f]{32}\z/) &&
             event[:topic_id].to_s.match?(/\A[1-9][0-9]*\z/)
         end
-      issued_events
-        .group_by { |event| [event[:snapshot], event[:kind]] }
-        .each do |(snapshot, kind), batch|
-          column = kind == "exposed" ? :exposed_at : :opened_at
-          # Only server-issued rows belonging to this user can receive attribution.
-          Event
-            .where(
-              user_id: current_user.id,
-              snapshot_id: snapshot,
-              topic_id: batch.map { |event| event[:topic_id].to_i },
-            )
-            .where("created_at >= ?", Feed::Snapshot::TTL.ago)
-            .where(column => nil)
-            .update_all(column => Time.current)
-        end
+      Feed::Snapshot.events(current_user.id, issued_events)
       head :no_content
     end
 

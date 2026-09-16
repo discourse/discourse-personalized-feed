@@ -7,6 +7,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     freeze_time
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
+    PersonalizedFeed::State.activate(user)
   end
 
   it "prepares semantic neighbors in a job and never retrieves vectors in a feed request" do
@@ -19,11 +20,12 @@ RSpec.describe PersonalizedFeed::Feed::Build do
   end
 
   it "discounts exhausted topics and recovers when new replies arrive" do
-    Discourse.cache.write(
-      PersonalizedFeed::Feed::Prepare.key(user.id),
+    PersonalizedFeed::State.write(
+      user.id,
+      "inventory",
       {
         candidates: [{ topic_id: related.id, score: 1.0, seed_id: seed.id }],
-        prepared_at: Time.current,
+        model: PersonalizedFeed::Semantic::Neighbors.model_key,
       },
     )
     before_score = described_class.call(user).find { |r| r[:topic_id] == related.id }[:score]
@@ -38,35 +40,31 @@ RSpec.describe PersonalizedFeed::Feed::Build do
 
   it "does not penalize served-but-unseen topics" do
     base = described_class.call(user).find { |r| r[:topic_id] == related.id }[:score]
-    event =
-      PersonalizedFeed::Event.create!(
-        user:,
-        topic: related,
-        snapshot_id: "a",
-        position: 0,
-        source: "fresh",
-        ranking_version: 2,
-        created_at: Time.current,
-      )
+    snapshot = PersonalizedFeed::Feed::Snapshot.fetch(user)
+    PersonalizedFeed::Feed::Snapshot.issue(user.id, snapshot[:token], [related.id])
     expect(described_class.call(user).find { |r| r[:topic_id] == related.id }[:score]).to eq(base)
-    event.update!(exposed_at: Time.current)
+    PersonalizedFeed::Feed::Snapshot.events(
+      user.id,
+      [{ topic_id: related.id, snapshot: snapshot[:token], kind: "exposed" }],
+    )
     expect(described_class.call(user).find { |r| r[:topic_id] == related.id }[:score]).to be < base
   end
 
   it "does not publish an in-flight preparation after opt-out" do
     PersonalizedFeed::Activity::Seeds.stubs(:call).returns([{ topic_id: seed.id, weight: 1.0 }])
-    old_key = PersonalizedFeed::Feed::Prepare.key(user.id)
+    old_revision = PersonalizedFeed::State.version(user.id)
     PersonalizedFeed::Semantic::Neighbors
       .stubs(:call)
       .with do
         user.custom_fields[PersonalizedFeed::OPTED_OUT_FIELD] = true
         user.save_custom_fields
-        PersonalizedFeed::Feed::Snapshot.invalidate(user.id)
+        PersonalizedFeed::State.invalidate(user.id, opted_out: true)
         true
       end
       .returns([related.id])
     PersonalizedFeed::Feed::Prepare.call(user)
-    expect(Discourse.cache.read(old_key)).to be_nil
+    expect(PersonalizedFeed::State.version(user.id)).not_to eq(old_revision)
+    expect(PersonalizedFeed::Feed::Prepare.inventory(user.id)).to be_nil
     expect(described_class.call(user).none? { |r| r[:source] == "semantic" }).to eq(true)
   end
 end

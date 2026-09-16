@@ -1,10 +1,10 @@
 # frozen_string_literal: true
 module Jobs
   class PersonalizedFeedPrepare < ::Jobs::Base
-    sidekiq_options queue: "low"
+    sidekiq_options queue: "low", retry: false
     def execute(args)
       user = User.find_by(id: args[:user_id])
-      PersonalizedFeed::Feed::Prepare.call(user) if user
+      PersonalizedFeed::Feed::Prepare.call(user, revision: args[:revision]) if user
     rescue StandardError => error
       Discourse.cache.write(
         "pf:health",

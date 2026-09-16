@@ -22,11 +22,19 @@ module PersonalizedFeed
           .fetch(key, expires_in: 1.hour) do
             # Topic-to-topic (symmetric) search: no query embedding/API call.
             rows =
-              DiscourseAi::Embeddings::Schema
-                .for(Topic)
-                .symmetric_similarity_search(topic) do |builder|
-                  builder.where("topic_id IN (#{TopicScope.eligible_ids.to_sql})")
-                end
+              ActiveRecord::Base.transaction(requires_new: true) do
+                previous = DB.query_single("SHOW statement_timeout").first
+                DB.exec("SET LOCAL statement_timeout = '2s'")
+                results =
+                  DiscourseAi::Embeddings::Schema
+                    .for(Topic)
+                    .symmetric_similarity_search(topic) do |builder|
+                      builder.where("topic_id IN (#{TopicScope.eligible_ids.to_sql})")
+                    end
+                # On exceptions the savepoint rollback restores the previous timeout.
+                DB.exec("SET LOCAL statement_timeout = ?", previous)
+                results
+              end
             # Core's search may return arbitrary results for a missing seed vector.
             # A genuine search includes its own seed; do not learn from missing vectors.
             if rows.none? { |row| row.topic_id == topic.id }

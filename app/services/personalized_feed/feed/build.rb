@@ -2,15 +2,11 @@
 module PersonalizedFeed
   module Feed
     class Build
-      VERSION = 2
+      VERSION = 3
       LIMIT = 300
       def self.call(user)
-        inventory =
-          PersonalizedFeed.opted_out?(user) ? nil : Discourse.cache.read(Prepare.key(user.id))
-        if !PersonalizedFeed.opted_out?(user) &&
-             (!inventory || inventory[:prepared_at] < 5.minutes.ago)
-          Prepare.enqueue(user.id)
-        end
+        inventory = PersonalizedFeed.opted_out?(user) ? nil : Prepare.inventory(user.id)
+        Prepare.enqueue(user.id) unless PersonalizedFeed.opted_out?(user)
         semantic = (inventory&.dig(:candidates) || []).index_by { |c| c[:topic_id] }
         valid_seeds =
           TopicScope
@@ -35,37 +31,47 @@ module PersonalizedFeed
             .eligible
             .where(id: (semantic.keys + hot.keys + fresh).uniq)
             .where.not(id: hidden)
-            .to_a
-        reading = TopicUser.where(user_id: user.id, topic_id: topics.map(&:id)).index_by(&:topic_id)
-        exposures =
-          Event
-            .where(user_id: user.id, topic_id: topics.map(&:id), opened_at: nil)
-            .where("exposed_at >= ?", 7.days.ago)
-            .group(:topic_id)
-            .count
+            .pluck(:id, :category_id, :bumped_at, :created_at, :highest_post_number)
+        reading =
+          TopicUser
+            .where(user_id: user.id, topic_id: topics.map(&:first))
+            .pluck(:topic_id, :last_read_post_number)
+            .to_h
+        exposures = State.read(user.id, "exposures", {})
         max_hot = [hot.values.max.to_f, 1.0].max
         rows =
-          topics.map do |topic|
-            candidate = semantic[topic.id]
-            age = [(Time.current - (topic.bumped_at || topic.created_at)) / 1.day, 0].max
+          topics.map do |topic_id, category_id, bumped_at, created_at, highest_post_number|
+            candidate = semantic[topic_id]
+            age = [(Time.current - (bumped_at || created_at)) / 1.day, 0].max
             score =
-              0.65 * candidate&.dig(:score).to_f + 0.25 * hot.fetch(topic.id, 0).to_f / max_hot +
+              0.65 * candidate&.dig(:score).to_f + 0.25 * hot.fetch(topic_id, 0).to_f / max_hot +
                 0.1 / (1 + age / 7.0)
-            read = reading[topic.id]
-            score *= 0.15 if read && read.last_read_post_number.to_i >= topic.highest_post_number
-            score *= 0.8**[exposures.fetch(topic.id, 0), 5].min
+            read = reading[topic_id]
+            score *= 0.15 if read && read.to_i >= highest_post_number
+            score *=
+              0.8**
+                [
+                  (
+                    if exposures.dig(topic_id.to_s.to_sym, :at).to_i >= 7.days.ago.to_i
+                      exposures.dig(topic_id.to_s.to_sym, :count).to_i
+                    else
+                      0
+                    end
+                  ),
+                  5,
+                ].min
             score *= (1.0 - candidate&.dig(:penalty).to_f)
             source =
               (
                 if candidate && candidate[:score].positive?
                   "semantic"
                 else
-                  (hot.key?(topic.id) ? "hot" : "fresh")
+                  (hot.key?(topic_id) ? "hot" : "fresh")
                 end
               )
             {
-              topic_id: topic.id,
-              category_id: topic.category_id,
+              topic_id: topic_id,
+              category_id: category_id,
               score:,
               source:,
               seed_id: candidate&.dig(:seed_id),
