@@ -4,6 +4,9 @@ en:
       title: "For you"
       nav_title: "Discover discussions for you"
       tune: "Tune your feed"
+      options: "Feed options for %{title}"
+      why: "Why this topic?"
+      disabled_notice: "Personalization is off. Your feed uses popular and recently active discussions."
       dismiss: "Not interested in this topic"
       dismissed: "Topic hidden from your feed."
       undo: "Undo"
@@ -20,9 +23,10 @@ en:
       no_evidence: "Your feed will adapt as you read and participate."
       fallback: "Topic embeddings are unavailable. The feed currently uses popular and recent discussions."
       reasons:
-        semantic: "Related to discussions you engaged with"
-        hot: "Popular in the community"
-        fresh: "Recently active"
+        semantic: "Suggested because it is related to discussions you have read, liked, or replied to."
+        hot: "Included from the community’s popular discussions, not necessarily because of your activity."
+        fresh: "Included from recently active discussions, not necessarily because of your activity."
+        unknown: "This feed includes related, popular, and recently active discussions."
       admin:
         title: "Personalized feed"
         description: "Last 7 days. Served rows are not necessarily seen. Exposure means a row was visible; opens are not proof of useful reading. Metrics are short-lived daily aggregates, not a retained event log. All recommendation data stays within this instance."

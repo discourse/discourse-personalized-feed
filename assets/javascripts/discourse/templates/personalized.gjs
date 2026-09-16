@@ -21,6 +21,11 @@ export default <template>
       </section>
     </:navigation>
     <:list>
+      {{#if @controller.statusMessage}}
+        <div class="personalized-feed-status" role="status">
+          {{i18n @controller.statusMessage}}
+        </div>
+      {{/if}}
       {{#if @controller.personalizedFeedTracker.lastDismissed}}
         <div class="alert alert-info personalized-feed-undo" role="status">
           {{i18n "personalized_feed.dismissed"}}
@@ -30,7 +35,7 @@ export default <template>
           />
         </div>
       {{/if}}
-      {{! eslint-disable ember/template-no-invalid-interactive }}
+      {{! template-lint-disable no-invalid-interactive }}
       <div
         class="personalized-feed-list"
         {{on "click" @controller.trackTopicClick capture=true}}

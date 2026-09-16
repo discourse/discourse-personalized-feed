@@ -17,6 +17,16 @@ export default class PersonalizedController extends Controller {
     return this.currentUser?.canManageTopic;
   }
 
+  get statusMessage() {
+    const preferences = this.model?.personalizedFeedPreferences;
+    if (preferences?.personalization_disabled) {
+      return "personalized_feed.disabled_notice";
+    }
+    if (preferences?.embeddings_available === false) {
+      return "personalized_feed.fallback";
+    }
+  }
+
   @action
   async tuneFeed() {
     await this.modal.show(PersonalizedFeedPreferencesModal);
