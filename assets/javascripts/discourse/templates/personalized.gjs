@@ -11,7 +11,7 @@ export default <template>
   <Layout @model={{@controller.model}}>
     <:navigation>
       <section class="navigation-container">
-        <DNavigation @model={{@controller.model}} />
+        <DNavigation @model={{@controller.model}} @filterMode="personalized" />
         <DButton
           @icon="wand-magic-sparkles"
           @label="personalized_feed.tune"

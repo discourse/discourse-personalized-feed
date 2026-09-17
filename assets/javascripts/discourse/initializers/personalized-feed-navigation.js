@@ -21,7 +21,7 @@ export default {
 
       api.addCommunitySectionLink({
         name: "personalized",
-        href: "/personalized",
+        route: "personalized",
         icon: "wand-magic-sparkles",
         text: i18n("personalized_feed.title"),
         title: i18n("personalized_feed.nav_title"),
