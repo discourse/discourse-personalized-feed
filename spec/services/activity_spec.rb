@@ -57,6 +57,27 @@ RSpec.describe PersonalizedFeed::Activity::RecordReading do
     expect(PersonalizedFeed::Activity::Seeds.call(user)).to be_empty
   end
 
+  it "rescues eligibility failures after core reading is saved" do
+    PersonalizedFeed.stubs(:enabled_for?).raises(StandardError, "eligibility failed")
+    Discourse.expects(:warn_exception).with(
+      instance_of(StandardError),
+      message: "Personalized feed: reading capture failed",
+    )
+
+    expect { PostTiming.process_timings(user, topic.id, 30_000, [[1, 30_000]]) }.not_to raise_error
+    expect(TopicUser.find_by(user:, topic:).last_read_post_number).to eq(1)
+  end
+
+  it "does not swallow core reading failures" do
+    UserStat.stubs(:update_time_read!).raises(StandardError, "core reading failed")
+    PersonalizedFeed::Activity::RecordReading.expects(:call).never
+
+    expect { PostTiming.process_timings(user, topic.id, 30_000, [[1, 30_000]]) }.to raise_error(
+      StandardError,
+      "core reading failed",
+    )
+  end
+
   it "does not resurrect a buffer after opt-out, deletion, or master disable" do
     PersonalizedFeed::State.activate(user)
     PersonalizedFeed::State.invalidate(user.id, opted_out: true)
