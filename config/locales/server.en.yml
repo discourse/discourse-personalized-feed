@@ -1,1 +1,6 @@
 en:
+  site_settings:
+    personalized_feed_enabled: "Enable the For you topic feed. Uses this site's reading activity and topic embeddings only."
+    personalized_feed_allowed_groups: "Groups allowed to use the personalized feed."
+    personalized_feed_excluded_categories: "Categories excluded from recommendations and interest evidence."
+    personalized_feed_excluded_tags: "Tags excluded from recommendations and interest evidence."

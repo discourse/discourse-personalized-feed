@@ -1,0 +1,46 @@
+.personalized-feed-reasons {
+  display: inline-flex;
+  margin-inline-start: 0.5em;
+  vertical-align: middle;
+}
+
+.personalized-feed-menu {
+  max-width: min(22em, 85vw);
+
+  &__reason {
+    padding: 0.75em;
+    color: var(--primary);
+    border-bottom: 1px solid var(--primary-low);
+
+    h3 {
+      font-size: var(--font-0);
+      margin: 0 0 0.5em;
+    }
+
+    p {
+      margin: 0;
+    }
+  }
+}
+
+.personalized-feed-status {
+  padding: 0.75em 1em;
+  margin-block-end: 1em;
+  color: var(--primary);
+  background: var(--primary-very-low);
+  border-radius: var(--d-border-radius);
+}
+
+.personalized-feed-preferences li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1em;
+  margin-block: 0.75em;
+}
+
+.personalized-feed-undo {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+}

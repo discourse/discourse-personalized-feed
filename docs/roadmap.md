@@ -1,0 +1,32 @@
+# Release gates
+
+This is an experimental vertical slice, not a claim of production-quality ranking or validated
+large-site capacity.
+
+## Before a broader pilot
+
+- Evaluate real embeddings and representative readers on a consenting public community.
+  Inspect evidence coverage, missing vectors, repeated subjects and fallback frequency.
+- Benchmark on realistic data: Redis memory per active user, vector retrieval, bootstrap and
+  incremental action query plans, feed p95/p99 latency, and preparation queue capacity. Local
+  fixture improvements are recorded separately in `performance.md`.
+- Tune bounded-state budgets only with evidence; do not turn every heuristic into a setting.
+- Exercise mobile layouts, significant themes, and the newer-core optional homepage registry.
+- Improve the expired/evicted-snapshot error, without live updates, polling or ready prompts.
+- Expand the reset/history UI for explicit more/less choices and prior dismissals.
+- Replace the narrow timing prepend with a supported core reading event if accepted upstream.
+- Add retrieval diagnostics (coverage, preparation latency, semantic/fallback share).
+
+## Quality experiment
+
+Compare against Hot/recent within one site. Use a deliberately scoped, sampled experiment to
+measure useful reading, discovery, return visits and dismissals. Do not reintroduce an exhaustive
+per-user interaction ledger to support a dashboard. Current short-lived aggregate counters are
+usage diagnostics, not engagement-lift measurement or A/B assignment.
+
+## Deliberately out of scope
+
+- Live UI refresh, recommendations-ready prompts or background-job polling.
+- Additional semantic feature flags for now.
+- Private-category retrieval, collaborative training, cross-instance activity pooling.
+- LLM labels for implicit interests, bespoke feed layouts, or replacing Latest by default.

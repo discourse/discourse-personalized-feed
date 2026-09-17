@@ -1,0 +1,202 @@
+# frozen_string_literal: true
+RSpec.describe PersonalizedFeed::Feed::Prepare do
+  fab!(:user) { Fabricate(:user, refresh_auto_groups: true) }
+  fab!(:topic, :topic_with_op)
+  before do
+    SiteSetting.personalized_feed_enabled = true
+    SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
+    freeze_time
+  end
+
+  it "enqueues only for active feed users, coalesces requests, and observes a five-minute floor" do
+    expect { described_class.enqueue(user.id) }.not_to change {
+      Jobs::PersonalizedFeedPrepare.jobs.size
+    }
+    PersonalizedFeed::State.activate(user)
+    expect { 10.times { described_class.enqueue(user.id) } }.to change {
+      Jobs::PersonalizedFeedPrepare.jobs.size
+    }.by(1)
+    described_class.call(user)
+    PersonalizedFeed::State.invalidate(user.id)
+    expect { described_class.enqueue(user.id) }.not_to change {
+      Jobs::PersonalizedFeedPrepare.jobs.size
+    }
+    freeze_time(6.minutes.from_now)
+    expect { described_class.enqueue(user.id) }.to change {
+      Jobs::PersonalizedFeedPrepare.jobs.size
+    }.by(1)
+  end
+
+  it "does not run concurrently for the same user or beyond the instance budget" do
+    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::Activity::Seeds.expects(:profile).never
+    Discourse.redis.set("pf:v4:prepare:#{user.id}", "other", ex: 120)
+    described_class.call(user)
+    expect(Discourse.redis.get("pf:v4:prepare:#{user.id}")).to eq("other")
+    Discourse.redis.del("pf:v4:prepare:#{user.id}")
+    2.times { |i| Discourse.redis.set("pf:v4:prepare-slot:#{i}", "other", ex: 120) }
+    described_class.call(user)
+    expect(PersonalizedFeed::State.read(user.id, "inventory")).to be_nil
+  end
+
+  it "keeps the request floor when instance capacity is exhausted" do
+    PersonalizedFeed::State.activate(user)
+    described_class.enqueue(user.id)
+    2.times { |i| Discourse.redis.set("pf:v4:prepare-slot:#{i}", "other", ex: 120) }
+    described_class.call(user)
+    expect { 10.times { described_class.enqueue(user.id) } }.not_to change {
+      Jobs::PersonalizedFeedPrepare.jobs.size
+    }
+  end
+
+  it "consumes the coalesced buffer once, retaining increments arriving during retrieval" do
+    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::Activity::RecordReading.call(
+      user_id: user.id,
+      topic_id: topic.id,
+      msecs: 10_000,
+    )
+    PersonalizedFeed::Semantic::Neighbors
+      .stubs(:call)
+      .with do
+        PersonalizedFeed::Activity::RecordReading.call(
+          user_id: user.id,
+          topic_id: topic.id,
+          msecs: 20_000,
+        )
+        true
+      end
+      .returns([])
+    described_class.call(user)
+    expect(PersonalizedFeed::State.read(user.id, "pending")[topic.id.to_s.to_sym][:msecs]).to eq(
+      20_000,
+    )
+    expect(PersonalizedFeed::State.read(user.id, "profile").size).to eq(1)
+    expect(PersonalizedFeed::State.read(user.id, "bootstrapped")).to eq(true)
+  end
+
+  it "cannot publish after a concurrent opt-out or cache eviction" do
+    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::Activity::RecordReading.call(
+      user_id: user.id,
+      topic_id: topic.id,
+      msecs: 10_000,
+    )
+    PersonalizedFeed::Semantic::Neighbors
+      .stubs(:call)
+      .with do
+        PersonalizedFeed::State.invalidate(user.id, opted_out: true)
+        true
+      end
+      .returns([topic.id])
+    described_class.call(user)
+    expect(PersonalizedFeed::State.read(user.id, "inventory")).to be_nil
+    expect(PersonalizedFeed::State.read(user.id, "profile")).to be_nil
+  end
+  it "fences publication after worker lease loss without releasing another owner's lock" do
+    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::Activity::RecordReading.call(
+      user_id: user.id,
+      topic_id: topic.id,
+      msecs: 10_000,
+    )
+    lock_key = "pf:v4:prepare:#{user.id}"
+    PersonalizedFeed::Semantic::Neighbors
+      .stubs(:call)
+      .with do
+        Discourse.redis.set(lock_key, "replacement", ex: 120)
+        true
+      end
+      .returns([topic.id])
+    described_class.call(user)
+    expect(PersonalizedFeed::State.read(user.id, "inventory")).to be_nil
+    expect(Discourse.redis.get(lock_key)).to eq("replacement")
+  end
+end
+
+RSpec.describe PersonalizedFeed::State do
+  fab!(:user) { Fabricate(:user, refresh_auto_groups: true) }
+  before do
+    SiteSetting.personalized_feed_enabled = true
+    SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
+    described_class.activate(user)
+  end
+
+  it "expires transient state independently rather than retaining it for the profile lifetime" do
+    %w[snapshots inventory exposures].each { |field| described_class.write(user.id, field, {}) }
+    expect(Discourse.redis.ttl(described_class.key(user.id))).to be > 29.days.to_i
+    expect(Discourse.redis.ttl(described_class.transient_key(user.id, "snapshots"))).to be <=
+      30.minutes.to_i
+    expect(Discourse.redis.ttl(described_class.transient_key(user.id, "inventory"))).to be <=
+      1.hour.to_i
+    expect(Discourse.redis.ttl(described_class.transient_key(user.id, "exposures"))).to be <=
+      7.days.to_i
+  end
+
+  it "rejects surviving snapshots when the state revision is evicted and rebuilt" do
+    snapshot = PersonalizedFeed::Feed::Snapshot.fetch(user)
+    old_revision = described_class.version(user.id)
+    Discourse.redis.del(described_class.key(user.id))
+    described_class.activate(user)
+    expect(described_class.version(user.id)).not_to eq(old_revision)
+    expect { PersonalizedFeed::Feed::Snapshot.fetch(user, snapshot[:token]) }.to raise_error(
+      Discourse::NotFound,
+    )
+  end
+
+  it "bounds the inferred profile even with more eligible evidence" do
+    records = Array.new(60) { Fabricate(:topic) }
+    records.each do |record|
+      PersonalizedFeed::Activity::RecordReading.call(
+        user_id: user.id,
+        topic_id: record.id,
+        msecs: 30_000,
+      )
+    end
+    profile = PersonalizedFeed::Activity::Seeds.profile(user)
+    expect(profile[:rows].length).to eq(described_class::PROFILE_LIMIT)
+    expect(profile[:rows].map { |r| r[:topic_id] }).to all(be_in(records.map(&:id)))
+  end
+
+  it "uses namespaced aggregate visitor keys with expiration" do
+    PersonalizedFeed::Feed::Metrics.record(user.id, sessions: 1)
+    key = "pf:v4:visitors:#{Date.current.iso8601}"
+    expect(Discourse.redis.exists?(key)).to eq(true)
+    expect(Discourse.redis.ttl(key)).to be > 0
+    expect(PersonalizedFeed::Feed::Metrics.summary[:users]).to eq(1)
+  end
+end
+
+RSpec.describe PersonalizedFeed::TopicQueryExtension do
+  fab!(:user) { Fabricate(:user, refresh_auto_groups: true) }
+  before do
+    SiteSetting.personalized_feed_enabled = true
+    SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
+  end
+
+  it "hydrates only the selected page and does not insert per-row telemetry" do
+    records = Array.new(4) { Fabricate(:topic_with_op) }
+    rows = records.map { |topic| { topic_id: topic.id, source: "fresh" } }
+    PersonalizedFeed::Feed::Build.stubs(:call).returns(rows)
+    TopicQuery.any_instance.stubs(:per_page_setting).returns(2)
+    topic_objects = 0
+    writes = []
+    instantiation = ->(*args) do
+      payload = args.last
+      topic_objects += payload[:record_count] if payload[:class_name] == "Topic"
+    end
+    sql = ->(*args) do
+      query = args.last[:sql]
+      writes << query if query.match?(/\A\s*(INSERT|UPDATE|DELETE)/i)
+    end
+    ActiveSupport::Notifications.subscribed(instantiation, "instantiation.active_record") do
+      ActiveSupport::Notifications.subscribed(sql, /\Asql\.(active_record|mini_sql)\z/) do
+        expect(TopicQuery.new(user).list_personalized.topics.map(&:id)).to eq(
+          records.first(2).map(&:id),
+        )
+      end
+    end
+    expect(topic_objects).to eq(2)
+    expect(writes).to be_empty
+  end
+end

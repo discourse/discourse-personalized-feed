@@ -1,4 +1,15 @@
-TODO_plugin_name:
-  plugin_name_enabled:
+personalized_feed:
+  personalized_feed_enabled:
     default: false
     client: true
+  personalized_feed_allowed_groups:
+    default: "3"
+    type: group_list
+    allow_any: false
+    refresh: true
+  personalized_feed_excluded_categories:
+    default: ""
+    type: category_list
+  personalized_feed_excluded_tags:
+    default: ""
+    type: tag_list

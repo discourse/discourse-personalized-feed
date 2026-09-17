@@ -1,8 +1,13 @@
 # frozen_string_literal: true
-
-MyPluginModule::Engine.routes.draw do
-  get "/examples" => "examples#index"
-  # define routes here
+PersonalizedFeed::Engine.routes.draw do
+  get "/personalized-feed/preferences" => "preferences#index"
+  put "/personalized-feed/opt-out" => "preferences#update_opt_out"
+  post "/personalized-feed/events" => "interactions#events"
+  put "/personalized-feed/feedback/:topic_id" => "interactions#feedback"
+  get "/admin/plugins/discourse-personalized-feed/personalized-feed" => "admin#page"
+  get "/admin/personalized-feed" => "admin#index"
 end
-
-Discourse::Application.routes.draw { mount ::MyPluginModule::Engine, at: "my-plugin" }
+Discourse::Application.routes.draw do
+  mount ::PersonalizedFeed::Engine, at: ""
+  get "personalized" => "list#personalized", :as => :personalized
+end
