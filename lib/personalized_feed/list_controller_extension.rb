@@ -7,6 +7,9 @@ module PersonalizedFeed
       raise Discourse::NotFound if !PersonalizedFeed.enabled_for?(current_user)
       cursor = params[:cursor].to_i
       raise Discourse::InvalidParameters.new(:cursor) if cursor < 0 || cursor > Feed::Build::LIMIT
+      if params[:snapshot].blank?
+        RateLimiter.new(current_user, "personalized-feed-build", 60, 1.minute).performed!
+      end
       list =
         TopicQuery.new(current_user, build_topic_list_options).list_personalized(
           snapshot: params[:snapshot],

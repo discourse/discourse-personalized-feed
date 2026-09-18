@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 RSpec.describe PersonalizedFeed do
+  fab!(:admin)
   fab!(:user) { Fabricate(:user, refresh_auto_groups: true) }
   fab!(:topic, :topic_with_op)
   fab!(:neighbor, :topic_with_op)
@@ -50,6 +51,21 @@ RSpec.describe PersonalizedFeed do
       [{ topic_id: 1, snapshot: snapshot[:token], kind: "opened" }],
     )
     expect(PersonalizedFeed::State.read(user.id, "exposures")[:"1"][:count]).to eq(0)
+  end
+
+  it "cleans up feedback and state on real deletion while the plugin is disabled" do
+    feedback = PersonalizedFeed::Feedback.create!(user:, topic:, affinity: 1)
+    PersonalizedFeed::State.write(user.id, "inventory", { candidates: [topic.id] })
+    SiteSetting.personalized_feed_enabled = false
+
+    UserDestroyer.new(admin).destroy(user)
+
+    expect(user).to be_destroyed
+    expect(PersonalizedFeed::Feedback.exists?(feedback.id)).to eq(false)
+    expect(Discourse.redis.exists?(PersonalizedFeed::State.key(user.id))).to eq(false)
+    expect(
+      Discourse.redis.exists?(PersonalizedFeed::State.transient_key(user.id, "inventory")),
+    ).to eq(false)
   end
 
   it "does not create state for forged events" do

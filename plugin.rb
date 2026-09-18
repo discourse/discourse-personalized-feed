@@ -23,6 +23,14 @@ require_relative "lib/personalized_feed/engine"
 register_asset "stylesheets/common/personalized-feed.scss"
 register_svg_icon "wand-magic-sparkles"
 
+# Cleanup must also run while the plugin is disabled.
+# rubocop:disable Discourse/Plugins/UsePluginInstanceOn
+DiscourseEvent.on(:user_destroyed) do |user|
+  PersonalizedFeed::Feedback.where(user_id: user.id).delete_all
+  PersonalizedFeed::State.clear(user.id)
+end
+# rubocop:enable Discourse/Plugins/UsePluginInstanceOn
+
 # Native topic-list mode; homepage placement is optional, on core versions
 # exposing the homepage registry. The canonical URL always remains available.
 if respond_to?(:register_homepage)
@@ -60,9 +68,5 @@ after_initialize do
   ) { object.personalized_snapshot }
   add_to_serializer(:current_user, :can_use_personalized_feed) do
     !!PersonalizedFeed.enabled_for?(object)
-  end
-  on(:user_destroyed) do |user|
-    PersonalizedFeed::Feedback.where(user_id: user.id).delete_all
-    PersonalizedFeed::State.clear(user.id)
   end
 end

@@ -19,6 +19,10 @@ RSpec.describe "Activity-based personalized topic list" do
     end
   end
 
+  def build_limiter(limited_user = user)
+    RateLimiter.new(limited_user, "personalized-feed-build", 60, 1.minute)
+  end
+
   it "delivers a standard list without embeddings or an interest catalog" do
     get "/personalized.json"
     expect(response.status).to eq(200)
@@ -38,6 +42,64 @@ RSpec.describe "Activity-based personalized topic list" do
   it "requires login", anonymous: true do
     get "/personalized.json"
     expect(response.status).to eq(403)
+  end
+
+  describe "fresh-build rate limiting" do
+    before do
+      RateLimiter.enable
+      build_limiter.clear!
+    end
+
+    after do
+      build_limiter.clear!
+      RateLimiter.disable
+    end
+
+    it "rejects an over-limit fresh build before building" do
+      59.times { build_limiter.performed! }
+      PersonalizedFeed::Feed::Build.expects(:call).once.returns(ranked(topic))
+
+      get "/personalized.json"
+      expect(response.status).to eq(200)
+      get "/personalized.json"
+      expect(response.status).to eq(429)
+    end
+
+    it "does not count snapshot pagination requests" do
+      PersonalizedFeed::Feed::Build.expects(:call).once.returns(ranked(topic))
+      snapshot = PersonalizedFeed::Feed::Snapshot.fetch(user)
+      60.times { build_limiter.performed! }
+
+      get "/personalized.json", params: { snapshot: snapshot[:token], cursor: 0 }
+
+      expect(response.status).to eq(200)
+      expect(build_limiter.remaining).to eq(0)
+    end
+
+    it "checks access and cursor validity before rate limiting" do
+      PersonalizedFeed::Feed::Build.expects(:call).never
+      60.times { build_limiter.performed! }
+
+      SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:staff].to_s
+      get "/personalized.json"
+      expect(response.status).to eq(404)
+
+      SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
+      get "/personalized.json", params: { cursor: PersonalizedFeed::Feed::Build::LIMIT + 1 }
+      expect(response.status).to eq(400)
+    end
+
+    it "checks authentication before rate limiting", anonymous: true do
+      anonymous_limiter = build_limiter(nil)
+      anonymous_limiter.clear!
+
+      get "/personalized.json"
+
+      expect(response.status).to eq(403)
+      expect(anonymous_limiter.remaining).to eq(60)
+    ensure
+      anonymous_limiter&.clear!
+    end
   end
 
   it "backfills filtered first-page rows and keeps an immutable cursor across pages" do
