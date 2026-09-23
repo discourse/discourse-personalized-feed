@@ -17,6 +17,7 @@ export default {
         displayName: i18n("personalized_feed.title"),
         title: i18n("personalized_feed.nav_title"),
         href: "/personalized",
+        customFilter: (category, args) => !category && !args.tag,
       });
 
       api.addCommunitySectionLink({

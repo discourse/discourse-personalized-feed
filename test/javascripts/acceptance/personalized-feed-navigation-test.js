@@ -11,6 +11,7 @@ for (const mobile of [false, true]) {
       needs.user({ can_use_personalized_feed: true });
       needs.settings({
         personalized_feed_enabled: true,
+        tagging_enabled: true,
         top_menu: "latest|top|categories",
       });
       needs.site({ top_menu_items: ["latest", "top", "categories"] });
@@ -30,6 +31,34 @@ for (const mobile of [false, true]) {
           })
         );
         server.post("/personalized-feed/events", () => [204, {}, ""]);
+        server.get("/tag/12/notifications.json", () =>
+          helper.response({
+            tag_notification: {
+              id: 12,
+              name: "planters",
+              notification_level: 1,
+            },
+          })
+        );
+        server.get("/tag/12/l/latest.json", () =>
+          helper.response({
+            users: [],
+            primary_groups: [],
+            topic_list: {
+              can_create_topic: true,
+              per_page: 30,
+              tags: [
+                {
+                  id: 12,
+                  name: "planters",
+                  slug: "planters",
+                  topic_count: 0,
+                },
+              ],
+              topics: [],
+            },
+          })
+        );
       });
 
       async function assertSelected(assert, mode, label) {
@@ -77,6 +106,43 @@ for (const mobile of [false, true]) {
 
         await click(".nav-item_personalized > a");
         await assertSelected(assert, "personalized", "For you");
+      });
+
+      test("shows the global tab outside category and tag lists", async function (assert) {
+        const sidebarLink =
+          '.sidebar-section-link[data-link-name="personalized"]';
+
+        async function visitList(url) {
+          await visit(url);
+          if (mobile) {
+            await click(".list-control-toggle-link-trigger");
+          }
+          assert.dom(".nav-item_latest").exists();
+        }
+
+        await visitList("/latest");
+        assert
+          .dom(".nav-item_personalized > a")
+          .exists()
+          .hasAttribute("href", "/personalized");
+
+        await visitList("/c/bug/1");
+        assert.dom(".nav-item_personalized").doesNotExist();
+        if (!mobile) {
+          assert.dom(sidebarLink).exists("sidebar link remains in categories");
+        }
+
+        await visitList("/tag/planters/12");
+        assert.dom(".nav-item_personalized").doesNotExist();
+        if (!mobile) {
+          assert.dom(sidebarLink).exists("sidebar link remains in tags");
+        }
+
+        await visitList("/latest");
+        assert
+          .dom(".nav-item_personalized > a")
+          .exists()
+          .hasAttribute("href", "/personalized");
       });
 
       if (!mobile) {
