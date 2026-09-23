@@ -109,7 +109,8 @@ for (const mobile of [false, true]) {
       });
 
       test("shows the global tab outside category and tag lists", async function (assert) {
-        const sidebarLink = '.sidebar-section-link[data-link-name="personalized"]';
+        const sidebarLink =
+          '.sidebar-section-link[data-link-name="personalized"]';
 
         async function visitList(url) {
           await visit(url);
