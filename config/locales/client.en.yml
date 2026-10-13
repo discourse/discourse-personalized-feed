@@ -1,4 +1,9 @@
 en:
+  admin_js:
+    admin:
+      site_settings:
+        categories:
+          personalized_feed: "Personalized feed"
   js:
     personalized_feed:
       title: "For you"
