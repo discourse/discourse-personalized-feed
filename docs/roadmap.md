@@ -7,8 +7,8 @@ large-site capacity.
 
 - Evaluate real embeddings and representative readers on a consenting public community.
   Inspect evidence coverage, missing vectors, repeated subjects and fallback frequency.
-- Benchmark on realistic data: Redis memory per active user, vector retrieval, bootstrap and
-  incremental action query plans, feed p95/p99 latency, and preparation queue capacity. Local
+- Benchmark on realistic data: Postgres storage/write volume, Redis memory per active user,
+  vector retrieval, bootstrap and incremental action query plans, feed p95/p99 latency, and preparation queue capacity. Local
   fixture improvements are recorded separately in `performance.md`.
 - Tune bounded-state budgets only with evidence; do not turn every heuristic into a setting.
 - Exercise mobile layouts, significant themes, and the newer-core optional homepage registry.
@@ -21,8 +21,8 @@ large-site capacity.
 
 Compare against Hot/recent within one site. Use a deliberately scoped, sampled experiment to
 measure useful reading, discovery, return visits and dismissals. Do not reintroduce an exhaustive
-per-user interaction ledger to support a dashboard. Current short-lived aggregate counters are
-usage diagnostics, not engagement-lift measurement or A/B assignment.
+per-user interaction ledger to support a dashboard. Redis counters and their durable daily
+checkpoints are usage diagnostics, not engagement-lift measurement or A/B assignment.
 
 ## Deliberately out of scope
 

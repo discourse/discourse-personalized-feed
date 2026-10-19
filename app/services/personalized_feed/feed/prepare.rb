@@ -3,6 +3,7 @@ module PersonalizedFeed
   module Feed
     class Prepare
       INTERVAL = 5.minutes
+      REFRESH_AFTER = 1.hour
       LEASE = 120
       REQUEST = DiscourseRedis::EvalHelper.new <<~LUA
         if redis.call('hget', KEYS[1], 'enabled') ~= '1' then return 0 end
@@ -21,48 +22,54 @@ module PersonalizedFeed
       FINISH_QUEUE = DiscourseRedis::EvalHelper.new <<~LUA
         if redis.call('hget', KEYS[1], 'revision') == ARGV[1] then redis.call('hdel', KEYS[1], 'queued_until') end
       LUA
-      PUBLISH = DiscourseRedis::EvalHelper.new <<~LUA
-        if redis.call('hget', KEYS[1], 'revision') ~= ARGV[1] or redis.call('hget', KEYS[1], 'enabled') ~= '1' then return 0 end
-        if redis.call('get', KEYS[2]) ~= ARGV[2] or redis.call('get', KEYS[3]) ~= ARGV[2] then return 0 end
-        local pending = cjson.decode(redis.call('hget', KEYS[4], 'data') or '{}')
-        local consumed = cjson.decode(ARGV[6])
-        for id, entry in pairs(consumed) do
-          if pending[id] then
-            pending[id].msecs = math.max(0, pending[id].msecs - entry.msecs)
-            if pending[id].msecs == 0 then pending[id] = nil end
-          end
+      PUBLISHED = DiscourseRedis::EvalHelper.new <<~LUA
+        if redis.call('hget', KEYS[1], 'revision') == ARGV[1] then
+          redis.call('hset', KEYS[1], 'prepared_at', ARGV[2])
         end
-        redis.call('hset', KEYS[1], 'profile', ARGV[3], 'prepared_at', ARGV[5], 'bootstrapped', 'true', 'action_scanned_at', ARGV[7])
-        redis.call('setex', KEYS[5], 3600, ARGV[4])
-        if redis.call('exists', KEYS[4]) == 1 then redis.call('hset', KEYS[4], 'data', cjson.encode(pending)) end
-        return 1
       LUA
 
       def self.inventory(user_id)
-        value = State.read(user_id, "inventory")
-        value if value && value[:model] == Semantic::Neighbors.model_key
+        value = UserState.find_by(user_id: user_id)&.inventory
+        if value && value[:model] != "unavailable" && value[:model] == Semantic::Neighbors.model_key
+          value
+        end
+      end
+
+      def self.refresh_needed?(user_id, inventory)
+        !inventory || inventory[:prepared_at].to_i <= REFRESH_AFTER.ago.to_i ||
+          UserState.where(user_id: user_id, preparation_needed: true).exists?
       end
 
       def self.enqueue(user_id)
         return unless SiteSetting.personalized_feed_enabled
+        saved = UserState.find_by(user_id: user_id)
+        return if saved&.prepared_at && saved.prepared_at + INTERVAL > Time.current
         unless State.execute(REQUEST, [State.key(user_id)], [Time.current.to_i, INTERVAL.to_i]) == 1
           return
         end
-        Jobs.enqueue(:personalized_feed_prepare, user_id:, revision: State.version(user_id))
+        Jobs.enqueue(
+          :personalized_feed_prepare,
+          user_id:,
+          revision: State.version(user_id),
+          generation: saved&.generation,
+        )
       end
 
-      def self.call(user, revision: State.version(user.id))
+      def self.call(
+        user,
+        revision: State.version(user.id),
+        generation: UserState.find_by(user_id: user.id)&.generation
+      )
         if !PersonalizedFeed.enabled_for?(user) || PersonalizedFeed.opted_out?(user) ||
              !State.active?(user.id)
           return
         end
         return if !revision || State.version(user.id) != revision
-        if Discourse.redis.hget(State.key(user.id), "prepared_at").to_i + INTERVAL >
-             Time.current.to_i
-          return
-        end
+        saved = UserState.find_by(user_id: user.id)
+        return if saved&.generation != generation
+        return if saved&.prepared_at && saved.prepared_at + INTERVAL > Time.current
         owner = SecureRandom.hex(16)
-        lock_key = "pf:v4:prepare:#{user.id}"
+        lock_key = "pf:v5:prepare:#{user.id}"
         return unless Discourse.redis.set(lock_key, owner, nx: true, ex: LEASE)
         slot = nil
         begin
@@ -70,10 +77,19 @@ module PersonalizedFeed
           # a later feed request retries, rather than piling up delayed jobs.
           slot =
             (0...2)
-              .map { |i| "pf:v4:prepare-slot:#{i}" }
+              .map { |i| "pf:v5:prepare-slot:#{i}" }
               .find { |key| Discourse.redis.set(key, owner, nx: true, ex: LEASE) }
           return unless slot
-          profile = Activity::Seeds.profile(user)
+          saved = claim(user.id, generation, revision, owner, lock_key, slot)
+          return unless saved
+          batch = State.capture(user.id, revision)
+          return unless batch
+          if saved.consumed_batch_token == batch[:token]
+            State.acknowledge(user.id, batch[:token])
+            batch = State.capture(user.id, revision)
+            return unless batch
+          end
+          profile = Activity::Seeds.profile(user, state: saved, pending: batch[:data])
           seeds = Activity::Seeds.call(user, profile: profile[:rows])
           topics = TopicScope.eligible.where(id: seeds.map { |s| s[:topic_id] }).index_by(&:id)
           candidates = {}
@@ -93,7 +109,7 @@ module PersonalizedFeed
           end
           negatives =
             Feedback
-              .where(user_id: user.id, affinity: -1, excluded_seed: false)
+              .where(user_id: user.id, affinity: -1, excluded_seed: false, dismissed: false)
               .order(updated_at: :desc)
               .limit(6)
               .select(:topic_id)
@@ -106,7 +122,11 @@ module PersonalizedFeed
               end
               ([topic.id] + Semantic::Neighbors.call(topic)).each_with_index do |id, rank|
                 row = candidates[id] ||= { topic_id: id, score: 0.0, seed_id: nil }
-                row[:penalty] = [row[:penalty].to_f, 0.7 / Math.sqrt(rank + 1)].max
+                penalty = 0.7 / Math.sqrt(rank + 1)
+                if penalty > row[:penalty].to_f
+                  row[:penalty] = penalty
+                  row[:penalty_seed_id] = topic.id
+                end
               end
             end
           fresh = User.find_by(id: user.id)
@@ -114,28 +134,21 @@ module PersonalizedFeed
           inventory = {
             candidates: candidates.values.sort_by { |c| -c[:score] }.first(300),
             model: Semantic::Neighbors.model_key,
+            prepared_at: Time.current.to_i,
           }
-          published =
-            State.execute(
-              PUBLISH,
-              [
-                State.key(user.id),
-                lock_key,
-                slot,
-                State.transient_key(user.id, "pending"),
-                State.transient_key(user.id, "inventory"),
-              ],
-              [
-                revision,
-                owner,
-                profile[:rows].to_json,
-                inventory.to_json,
-                Time.current.to_i,
-                profile[:pending].to_json,
-                profile[:action_scanned_at].to_json,
-              ],
-            )
-          if published == 1
+          if publish(
+               user.id,
+               saved.generation,
+               revision,
+               owner,
+               lock_key,
+               slot,
+               profile,
+               inventory,
+               batch[:token],
+             )
+            State.acknowledge(user.id, batch[:token])
+            State.execute(PUBLISHED, [State.key(user.id)], [revision, Time.current.to_i])
             Discourse.cache.write(
               "pf:health",
               { last_success: Time.current, last_error: nil },
@@ -148,6 +161,61 @@ module PersonalizedFeed
           State.execute(FINISH_QUEUE, [State.key(user.id)], [revision])
         end
       end
+
+      def self.claim(user_id, generation, revision, owner, lock_key, slot)
+        User.transaction do
+          fresh = User.lock.find_by(id: user_id)
+          return unless PersonalizedFeed.enabled_for?(fresh) && !PersonalizedFeed.opted_out?(fresh)
+          saved = UserState.for_update(user_id)
+          return if saved.new_record? ? generation.present? : saved.generation != generation
+          unless State.version(user_id) == revision && Discourse.redis.get(lock_key) == owner &&
+                   Discourse.redis.get(slot) == owner
+            return
+          end
+          return if saved.prepared_at && saved.prepared_at + INTERVAL > Time.current
+          saved.preparation_token = owner
+          saved.save!
+          saved
+        end
+      end
+      private_class_method :claim
+
+      def self.publish(
+        user_id,
+        generation,
+        revision,
+        owner,
+        lock_key,
+        slot,
+        profile,
+        inventory,
+        batch_token
+      )
+        User.transaction do
+          fresh = User.lock.find_by(id: user_id)
+          return unless PersonalizedFeed.enabled_for?(fresh) && !PersonalizedFeed.opted_out?(fresh)
+          saved = UserState.find_by(user_id: user_id)
+          return unless saved && saved.generation == generation && saved.preparation_token == owner
+          unless State.version(user_id) == revision && Discourse.redis.get(lock_key) == owner &&
+                   Discourse.redis.get(slot) == owner
+            return
+          end
+          saved.update!(
+            profile: profile[:rows],
+            candidates: inventory[:candidates],
+            model: inventory[:model],
+            prepared_at: Time.current,
+            inventory_expires_at: UserState::INVENTORY_TTL.from_now,
+            profile_expires_at: UserState::PROFILE_TTL.from_now,
+            bootstrapped: true,
+            action_scanned_at: profile[:action_scanned_at],
+            consumed_batch_token: batch_token,
+            preparation_needed: false,
+          )
+          true
+        end
+      end
+      private_class_method :publish
     end
   end
 end

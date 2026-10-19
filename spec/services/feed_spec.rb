@@ -5,6 +5,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
   fab!(:related, :topic_with_op)
   before do
     freeze_time
+    PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
     PersonalizedFeed::State.activate(user)
@@ -20,9 +21,8 @@ RSpec.describe PersonalizedFeed::Feed::Build do
   end
 
   it "discounts exhausted topics and recovers when new replies arrive" do
-    PersonalizedFeed::State.write(
+    store_inventory(
       user.id,
-      "inventory",
       {
         candidates: [{ topic_id: related.id, score: 1.0, seed_id: seed.id }],
         model: PersonalizedFeed::Semantic::Neighbors.model_key,
@@ -66,5 +66,82 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     expect(PersonalizedFeed::State.version(user.id)).not_to eq(old_revision)
     expect(PersonalizedFeed::Feed::Prepare.inventory(user.id)).to be_nil
     expect(described_class.call(user).none? { |r| r[:source] == "semantic" }).to eq(true)
+  end
+
+  it "serves a retained pool immediately and refreshes only after an hour" do
+    store_inventory(
+      user.id,
+      {
+        candidates: [{ topic_id: related.id, score: 1.0, seed_id: seed.id }],
+        model: PersonalizedFeed::Semantic::Neighbors.model_key,
+        prepared_at: Time.current.to_i,
+      },
+    )
+    expect { described_class.call(user) }.not_to change { Jobs::PersonalizedFeedPrepare.jobs.size }
+    freeze_time(61.minutes.from_now)
+
+    rows = nil
+    expect { rows = described_class.call(user) }.to change {
+      Jobs::PersonalizedFeedPrepare.jobs.size
+    }.by(1)
+    expect(rows.find { |row| row[:topic_id] == related.id }[:source]).to eq("semantic")
+    expect { described_class.call(user) }.not_to change { Jobs::PersonalizedFeedPrepare.jobs.size }
+  end
+
+  it "removes excluded positive and negative seed influence from a retained pool" do
+    negative = Fabricate(:topic_with_op)
+    store_inventory(
+      user.id,
+      {
+        candidates: [
+          {
+            topic_id: related.id,
+            score: 1.0,
+            seed_id: seed.id,
+            penalty: 0.7,
+            penalty_seed_id: negative.id,
+          },
+        ],
+        model: PersonalizedFeed::Semantic::Neighbors.model_key,
+        prepared_at: Time.current.to_i,
+      },
+    )
+    original = described_class.call(user).find { |row| row[:topic_id] == related.id }
+    PersonalizedFeed::Feedback.create!(user:, topic: negative, excluded_seed: true)
+    without_penalty = described_class.call(user).find { |row| row[:topic_id] == related.id }
+    expect(without_penalty[:score]).to be > original[:score]
+    PersonalizedFeed::Feedback.create!(user:, topic: seed, dismissed: true)
+    without_seed = described_class.call(user).find { |row| row[:topic_id] == related.id }
+    expect(without_seed[:source]).to eq("fresh")
+    expect(without_seed[:score]).to be < without_penalty[:score]
+  end
+
+  it "keeps the displayed snapshot stable until the next visit after preparation" do
+    inventory = {
+      candidates: [{ topic_id: related.id, score: 1.0, seed_id: seed.id }],
+      model: PersonalizedFeed::Semantic::Neighbors.model_key,
+      prepared_at: Time.current.to_i,
+    }
+    store_inventory(user.id, inventory)
+    snapshot = PersonalizedFeed::Feed::Snapshot.fetch(user)
+    store_inventory(user.id, inventory.merge(candidates: []))
+
+    expect(PersonalizedFeed::Feed::Snapshot.fetch(user, snapshot[:token])[:rows]).to eq(
+      snapshot[:rows],
+    )
+    next_visit = PersonalizedFeed::Feed::Snapshot.fetch(user)
+    expect(next_visit[:rows].find { |row| row[:topic_id] == related.id }[:source]).to eq("fresh")
+  end
+
+  it "retries feedback preparation after the floor while the pool is still warm" do
+    PersonalizedFeed::Feed::Prepare.call(user)
+    PersonalizedFeed::Feed::Snapshot.invalidate(user.id)
+    expect { described_class.call(user) }.not_to change { Jobs::PersonalizedFeedPrepare.jobs.size }
+
+    freeze_time(5.minutes.from_now)
+
+    expect { described_class.call(user) }.to change { Jobs::PersonalizedFeedPrepare.jobs.size }.by(
+      1,
+    )
   end
 end

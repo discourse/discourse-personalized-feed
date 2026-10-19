@@ -1,7 +1,54 @@
 .personalized-feed-reasons {
   display: inline-flex;
-  margin-inline-start: 0.5em;
-  vertical-align: middle;
+  font-size: var(--font-0-rem);
+  float: inline-end;
+  margin-inline-start: 0.75em;
+
+  .personalized-feed-options {
+    width: 2.75rem;
+    height: 2.75rem;
+    padding: 0;
+    border-radius: 0.75rem;
+    color: var(--primary-medium);
+    background: transparent;
+
+    .d-icon {
+      color: inherit;
+    }
+
+    &:hover,
+    &[aria-expanded="true"] {
+      color: var(--primary);
+      background: var(--primary-very-low);
+    }
+
+    &:focus-visible {
+      color: var(--primary);
+      background: var(--primary-very-low);
+      outline: 2px solid var(--tertiary);
+      outline-offset: 2px;
+    }
+  }
+}
+
+.topic-list.--d-topic-cards
+  .topic-list-item:not(.--high-context):has(.personalized-feed-reasons) {
+  .personalized-feed-reasons {
+    grid-area: status;
+    justify-self: end;
+    align-self: start;
+    float: none;
+    margin: 0;
+  }
+
+  .topic-status-data {
+    margin-inline-end: 3.5rem;
+  }
+}
+
+.hc-topic-card__status-tags .personalized-feed-reasons {
+  float: none;
+  margin: 0;
 }
 
 .personalized-feed-menu {

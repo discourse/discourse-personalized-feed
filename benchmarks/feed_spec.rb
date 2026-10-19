@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 RSpec.describe PersonalizedFeed::Feed::Build do
   it "reports list construction and reading capture overhead" do
+    PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("benchmark-model")
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
     user = Fabricate(:user, refresh_auto_groups: true)
@@ -8,9 +9,8 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     topics = Array.new(120) { |i| Fabricate(:topic_with_op, category: categories[i % 4]) }
     seed = topics.first
     PersonalizedFeed::State.activate(user)
-    PersonalizedFeed::State.write(
+    store_inventory(
       user.id,
-      "inventory",
       {
         candidates:
           topics
@@ -18,6 +18,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
             .each_with_index
             .map { |t, i| { topic_id: t.id, seed_id: seed.id, score: 1.0 / Math.sqrt(i + 1) } },
         model: PersonalizedFeed::Semantic::Neighbors.model_key,
+        prepared_at: Time.current.to_i,
       },
     )
     probe =
@@ -74,6 +75,8 @@ RSpec.describe PersonalizedFeed::Feed::Build do
         msecs: 1000,
       )
     end
-    expect(PersonalizedFeed::State.read(user.id, "inventory")[:candidates].size).to eq(119)
+    expect(
+      PersonalizedFeed::UserState.find_by(user_id: user.id)&.inventory&.[](:candidates)&.size,
+    ).to eq(119)
   end
 end

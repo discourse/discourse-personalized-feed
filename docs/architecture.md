@@ -8,6 +8,31 @@ supply symmetric semantic retrieval. No training, cross-site behavioral data, or
 is required. All Redis commands, including Lua keys and HyperLogLog commands, use the site's
 Discourse Redis namespace.
 
+Feed options use Core's `topic-list-before-link` outlet on desktop and mobile, aligned to
+the end of the topic content. This keeps the title and unread indicators together without
+replacing Core's row markup. The menu explains the recommendation and offers more/less like
+this and reversible hiding; mobile uses Core's menu modal. Themes replacing the topic cell
+must preserve that outlet for controls and exposure tracking. Horizon's high-context cards
+require the companion Core change adding it to the header status group outside the heading.
+The plugin places options in the status grid area for Horizon's compact cards and reserves
+space beside existing status badges.
+
+## Storage ownership
+
+`personalized_feed_user_states` contains at most one record per user. Its bounded JSONB profile
+and candidate pool are prepared state, accompanied by scalar model, expiry, generation and
+activity-scan metadata. Database constraints cap the profile at 48 topics and the pool at 300
+candidates. Successful preparation retains the profile for 30 days and the pool for 30 hours.
+Expiry is checked when reading; hourly cleanup clears expired pools independently and removes
+fully expired records. Normal browsing does not extend the database record's lifetime or write
+an activity timestamp. Explicit feedback and opt-out remain in their existing database records.
+
+Redis owns transient reading batches, feed snapshots, exposure state, request throttling and
+worker leases. It also caches shared semantic neighbors. Its user state uses the `pf:v5`
+namespace; the durable generation and the transient snapshot revision have separate purposes.
+Database generation fences preference changes, and a durable owner token fences replaced
+workers. Redis revision invalidates snapshots and work after transient state is recreated.
+
 ## Collection and profile
 
 After core `PostTiming.process_timings`, the plugin's narrow, failure-isolated prepend checks
@@ -17,26 +42,42 @@ operation itself is one Redis script, with no SQL and no job scheduling.
 
 A user must have visited the feed in the past 24 hours. The script cannot create or reactivate
 state. It accepts at most 60 seconds per callback, caps a pending topic at five minutes, and
-retains at most 64 recently updated topics. Pending IDs are tentative evidence: eligibility,
-privacy and explicit exclusions are checked before profile inclusion. The buffer is lossy by
-design under heavy activity and has its own 24-hour expiry.
+retains at most 64 recently updated topics. Pending IDs are tentative evidence: eligibility and
+privacy are checked before profile inclusion, and explicit exclusions are applied before seed
+use. The buffer is lossy by design under heavy activity and has its own 24-hour expiry.
 
-At preparation time, up to 48 existing weighted evidence topics decay with a 14-day half-life.
+At preparation time, up to 48 saved weighted evidence topics decay with a 14-day half-life.
 Coalesced reading contributes capped/logarithmic strength. A fresh profile bootstraps once from
 up to 100 recently visited core topic-user records with meaningful cumulative reading. That is
 approximate historical evidence, not a claim that cumulative time was spent on the last visit.
 At most 300 like/reply actions are read in the time interval since the last successful activity
 scan (or 30 days for bootstrap). Very busy intervals intentionally favor the most recent 300.
-Explicit more-like-this is an independent input; exclusion/dismissal wins over positive seeds.
-Eligibility filtering and ranking reduce the result to 48 stored topics; the strongest 12 seed
-semantic retrieval. No named interests or single averaged user vector are necessary.
+Eligibility filtering and ranking reduce inferred evidence to 48 stored topics. Explicit
+more-like-this is overlaid when selecting seeds, without becoming inferred evidence.
+Exclusion/dismissal prevents seed use without deleting the saved inference, allowing restoration.
+The strongest 12 permitted seeds drive semantic retrieval. No named interests or single averaged
+user vector are necessary. Preferences read saved evidence and current explicit choices; they do
+not bootstrap reading history or scan new actions during navigation.
 
-A successful publication subtracts only the buffered increments it consumed. New reading
-arriving during retrieval remains pending. Failures leave the buffer intact for a later attempt.
+A Redis script atomically moves the pending reading buffer into one immutable batch, with a
+random token and a 24-hour expiry. Each buffer holds at most 64 topics. New reading starts a
+separate pending buffer while retrieval runs. Retries reuse the captured batch until it is
+acknowledged or expires.
+
+Preparation first claims a durable owner token under the user's database lock. Publication
+checks that owner, the preference generation, the transient revision and both Redis leases,
+then saves profile, candidates, action watermark and consumed batch token in one transaction.
+Only after commit does a token-matched Redis acknowledgement remove the batch. If a worker
+stops after commit but before acknowledgement, the next worker recognizes the consumed token
+and acknowledges it without adding its reading again. If publication fails, the unconsumed batch
+remains available. An old acknowledgement cannot remove a replacement batch.
 
 ## Background preparation and budgets
 
 Only feed requests and explicit controls request preparation; ordinary reading never does.
+A normal feed visit requests refresh when the prepared pool is over an hour old, missing,
+or from another embedding model. Warm visits within an hour reuse it. Explicit feedback
+marks preparation needed, including when the request must wait for the minimum interval.
 Requests coalesce for 15 minutes while a job is queued. Preparation requests and successful publications have a five-minute
 minimum interval, including across feedback changes. Explicit dismissal still takes effect
 immediately; semantic preference changes may wait for this preparation interval.
@@ -51,7 +92,9 @@ feed request can retry after the same request floor. Stale, disabled, or inactiv
 The strongest contribution from each seed's ranked neighbors becomes candidate relevance.
 At most six explicit negative seeds add penalties. Neighbor caches are keyed by site, embedding
 model/strategy and topic revision, limited to 60 IDs and expire after an hour. The user's inventory
-is capped at 300 candidates, stored separately with a one-hour TTL.
+is capped at 300 candidates. Its database expiry is 30 hours after preparation: a 24-hour
+retention target plus six hours of grace. A usable pool serves immediately while refresh runs in the background;
+feed requests never retrieve vectors. Missing or unavailable embeddings use Hot/recent fallback.
 
 ## Ranking and pagination
 
@@ -61,9 +104,12 @@ explicit affinity, freshness and soft diversity affect ordering. Every tenth slo
 available nonsemantic candidate. These are starting heuristics, not calibrated probabilities.
 
 Each fresh visit creates one of at most three user-scoped snapshots. A snapshot contains up to
-300 compact topic/source rows, a revision, and bounded issued-topic/interaction flags. It has
-its own 30-minute TTL, independent of the profile's 30-day TTL. Older tabs may lose their snapshot
-when the three-snapshot cap is exceeded and must refresh.
+300 compact topic/source rows, up to 300 positive input candidate IDs for diagnostics, a revision,
+and bounded issued-topic/interaction flags. It has
+its own 30-minute TTL, independent of the profile's 30-day database expiry. Older tabs may lose their snapshot
+when the three-snapshot cap is exceeded and must refresh. Background publication leaves
+existing snapshots unchanged; new inventory applies on the next visit or manual refresh.
+There is no polling, automatic list replacement, or readiness prompt.
 
 Pagination uses a cursor in the immutable ranked sequence. Core Guardian/mute restrictions and
 plugin public-topic/exclusion rules are applied to an ID-only eligibility query; the selected
@@ -83,21 +129,49 @@ penalties saturate at five and an open resets the repeat penalty. Exposure histo
 exhaustive ledger; losing old entries is acceptable.
 
 Daily Redis counters aggregate visits/served/exposed/opened. HyperLogLog estimates visitors;
-there are no user event rows behind the admin dashboard. Aggregate keys expire after 30 days.
-There is no SQL retention sweep or full-event-table dashboard scan.
+there are no user event rows behind the admin dashboard. Separate counters measure fresh
+first-page visits with an eligible positive personalized candidate in the input pool before ranking truncation,
+and delivered first-page topics with positive personalized contribution out of all first-page
+topics. Delivery visibility, mutes, and dismissals apply before counting. Semantic/Hot overlaps
+count as personalized contribution. Pagination cannot add to these counters, and their visit
+denominator starts alongside measurement rather than reusing older snapshot counts. Aggregate keys expire after 30 days.
+
+Every 15 minutes, a scheduled job checkpoints counters into `personalized_feed_daily_metrics`,
+one row per UTC day retained for 90 days. Each Redis counter hash has a generation. A flush locks
+the day's database row before reading Redis, adds only the increase since that generation's
+checkpoint, and commits totals and checkpoint together. Redis counters are never reset by a
+flush. Repeating or overlapping flushes cannot replay saved increments; a recreated Redis hash
+starts a new generation whose increments add to the retained totals. Surviving older counter
+hashes are treated as a legacy generation so deployment can preserve their remaining history.
+
+The admin summary combines saved totals and unflushed increments for seven UTC dates. Unique
+visitors remain the union of the live Redis HyperLogLog keys, not a sum of daily estimates.
+Data Explorer can query daily totals, flush times and current prepared pools. There is no
+durable user-level event history or feed-to-reading attribution. Unflushed counters and visitor
+estimates can be lost with Redis; retaining aggregates does not make collection exhaustive.
 
 Explicit dismissal, evidence exclusion and affinity remain durable SQL feedback. Opt-out and
-first activation serialize against the user's row; atomic revision changes clear/invalidate
-derived state. Queued/in-flight work cannot publish across a preference revision, opt-out,
-cache eviction/recreation, or worker lease loss. User deletion removes explicit feedback and
-all current bounded state. No new feature settings are introduced.
+first activation serialize against the user's row. Feedback invalidates snapshots and fences
+in-flight preparation while preserving usable inventory. New builds remove positive and negative
+influence from dismissed, excluded, or ineligible seeds; penalty provenance is bounded per candidate.
+Opt-out clears inventory, snapshots, buffered activity, and inferred evidence. Queued/in-flight work cannot publish across a preference revision, opt-out,
+cache eviction/recreation, or worker lease loss. User deletion removes explicit feedback,
+the prepared database record and transient user state. Site-wide aggregate daily totals remain.
+No new feature settings are introduced.
 
 ## Failure and scope boundaries
 
-Caches are disposable, not a requirement to retain exhaustive personal history. Missing
-inventory serves Hot/recent; missing snapshots require refreshing. Snapshot/source attribution
-and aggregate diagnostics are best effort. Redis is still part of Discourse's infrastructure,
-not a claim that this implementation can operate through a Redis outage.
+Redis buffers and snapshots are disposable; their loss does not erase the saved profile or
+recommendation pool. Missing/expired inventory serves Hot/recent; missing snapshots require
+refreshing. Snapshot/source attribution and aggregate diagnostics are best effort. Redis remains
+part of Discourse's infrastructure; the database split does not support operating through a
+Redis outage.
+
+On upgrade, `pf:v4` user profiles and pools are not imported into the database. They expire
+naturally while the new state rebuilds on feed use. Old snapshot tokens require a fresh visit.
+Explicit choices survive unchanged. Metrics retain their existing key namespace so remaining
+aggregate history can be checkpointed. No data migration enumerates Redis users or creates
+application rows on a fresh install.
 
 Public-topic recommendations only. Detailed sampled experiments, secured-category retrieval,
 more diverse seed selection and a supported replacement for the core timing prepend remain

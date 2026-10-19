@@ -189,9 +189,11 @@ RSpec.describe "Activity-based personalized topic list" do
       msecs: 30_000,
     )
     token = PersonalizedFeed::Feed::Snapshot.fetch(user)[:token]
+    Discourse.redis.set("pf:v4:user:#{user.id}", "legacy evidence")
     put "/personalized-feed/opt-out.json", params: { disabled: true }
     expect(response.status).to eq(200)
     expect(PersonalizedFeed::State.read(user.id, "pending", {})).to be_empty
+    expect(Discourse.redis.exists?("pf:v4:user:#{user.id}")).to eq(false)
     get "/personalized.json", params: { snapshot: token }
     expect(response.status).to eq(404)
     get "/personalized-feed/preferences.json"
@@ -222,5 +224,84 @@ RSpec.describe "Activity-based personalized topic list" do
     expect(response.parsed_body["seeds"].first["excluded"]).to eq(true)
     put "/personalized-feed/feedback/#{topic.id}.json", params: { mode: "automatic" }
     expect(feedback.reload.affinity).to eq(0)
+  end
+
+  it "measures eligible personalized availability and first-page contribution once per fresh visit" do
+    TopicQuery.any_instance.stubs(:per_page_setting).returns(2)
+    muted = Fabricate(:topic_with_op)
+    TopicUser.change(user.id, muted.id, notification_level: TopicUser.notification_levels[:muted])
+    private_topic =
+      Fabricate(:topic_with_op, category: Fabricate(:private_category, group: Fabricate(:group)))
+    dismissed = Fabricate(:topic_with_op)
+    PersonalizedFeed::Feedback.create!(user:, topic: dismissed, dismissed: true)
+    hot = Fabricate(:topic_with_op)
+    related = Fabricate(:topic_with_op)
+    PersonalizedFeed::Feed::Build
+      .stubs(:call)
+      .yields([muted.id, private_topic.id, dismissed.id, topic.id, related.id])
+      .returns(
+        ranked(muted, private_topic, dismissed) + [{ topic_id: hot.id, source: "hot" }] +
+          ranked(topic, related),
+      )
+    PersonalizedFeed::Feed::Metrics.record(user.id, sessions: 100)
+
+    get "/personalized.json"
+    expect(topics.map { |row| row["id"] }).to eq([hot.id, topic.id])
+    url = response.parsed_body.dig("topic_list", "more_topics_url")
+    get url
+    get url
+
+    expect(PersonalizedFeed::Feed::Metrics.summary).to include(
+      measured_visits: 1,
+      eligible_personalized_visits: 1,
+      personalized_first_page_topics: 1,
+      first_page_topics: 2,
+    )
+    PersonalizedFeed::Feed::Build
+      .stubs(:call)
+      .yields([muted.id, private_topic.id, dismissed.id])
+      .returns(ranked(muted, private_topic, dismissed))
+    get "/personalized.json"
+    expect(topics).to be_empty
+    expect(PersonalizedFeed::Feed::Metrics.summary).to include(
+      measured_visits: 2,
+      eligible_personalized_visits: 1,
+      personalized_first_page_topics: 1,
+      first_page_topics: 2,
+    )
+  end
+
+  it "counts eligible input candidates even when ranking truncation omits them" do
+    related = Fabricate(:topic_with_op)
+    PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
+    store_inventory(
+      user.id,
+      {
+        candidates: [{ topic_id: related.id, score: 0.01, seed_id: topic.id }],
+        model: "test-model",
+        prepared_at: Time.current.to_i,
+      },
+    )
+    TopicHotScore.create!(topic:, score: 100)
+
+    stub_const(PersonalizedFeed::Feed::Build, :LIMIT, 1) { get "/personalized.json" }
+
+    expect(topics.map { |row| row["id"] }).to eq([topic.id])
+    expect(PersonalizedFeed::Feed::Metrics.summary).to include(
+      measured_visits: 1,
+      eligible_personalized_visits: 1,
+      personalized_first_page_topics: 0,
+      first_page_topics: 1,
+    )
+  end
+
+  it "shows saved evidence without bootstrapping reading history in preferences" do
+    TopicUser.create!(user:, topic:, total_msecs_viewed: 30_000, last_visited_at: Time.current)
+
+    get "/personalized-feed/preferences.json"
+
+    expect(response.status).to eq(200)
+    expect(response.parsed_body["seeds"]).to be_empty
+    expect(PersonalizedFeed::UserState.where(user:)).not_to exist
   end
 end

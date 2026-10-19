@@ -20,7 +20,9 @@ let events;
 let reasonKind;
 let failPreferences;
 let failFeedback;
-acceptance("Personalized feed", function (needs) {
+let showNewBadge;
+
+function setupFeed(needs) {
   needs.user({ can_use_personalized_feed: true });
   needs.settings({ personalized_feed_enabled: true });
   needs.hooks.beforeEach(() => {
@@ -32,12 +34,16 @@ acceptance("Personalized feed", function (needs) {
     reasonKind = "semantic";
     failPreferences = false;
     failFeedback = false;
+    showNewBadge = false;
   });
   needs.pretender((server, helper) => {
     server.get("/personalized.json", () => {
       const fixture = cloneJSON(DiscoveryFixtures["/latest.json"]);
       fixture.topic_list.topics = fixture.topic_list.topics.slice(0, 2);
       issuedTopic = fixture.topic_list.topics[0].id;
+      if (showNewBadge) {
+        fixture.topic_list.topics[0].unseen = true;
+      }
       for (const topic of fixture.topic_list.topics) {
         topic.personalized_reasons = [{ kind: reasonKind }];
         topic.personalized_snapshot = "a".repeat(32);
@@ -87,12 +93,26 @@ acceptance("Personalized feed", function (needs) {
       return helper.response({ success: "OK" });
     });
   });
+}
 
-  test("keeps reasons and feedback inside the topic options menu", async function (assert) {
+acceptance("Personalized feed", function (needs) {
+  setupFeed(needs);
+
+  test("keeps reasons and feedback outside the topic heading", async function (assert) {
+    showNewBadge = true;
     await visit("/personalized");
     assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
     assert.dom(".personalized-feed-options").exists({ count: 2 });
-    assert.dom(".personalized-feed-options").hasAttribute("aria-label");
+    assert
+      .dom(".personalized-feed-options")
+      .hasAttribute(
+        "aria-label",
+        `Feed options for ${DiscoveryFixtures["/latest.json"].topic_list.topics[0].title}`
+      );
+    assert.dom(".link-top-line .raw-topic-link").exists();
+    assert.dom(".link-top-line .new-topic").exists();
+    assert.dom(".link-top-line .personalized-feed-options").doesNotExist();
+    assert.dom(".personalized-feed-reasons .raw-topic-link").doesNotExist();
     assert
       .dom(".personalized-feed-options")
       .hasAttribute("aria-expanded", "false");
@@ -109,9 +129,11 @@ acceptance("Personalized feed", function (needs) {
       );
     assert.dom(".personalized-feed-more").hasText("More like this");
     assert.dom(".personalized-feed-less").hasText("Less like this");
-    assert
-      .dom(".personalized-feed-dismiss")
-      .hasText("Not interested in this topic");
+    assert.dom(".personalized-feed-more .d-icon-thumbs-up").exists();
+    assert.dom(".personalized-feed-less .d-icon-thumbs-down").exists();
+    assert.dom(".personalized-feed-dismiss .d-icon-eye-slash").exists();
+    assert.dom(".personalized-feed-menu .dropdown-menu__divider").exists();
+    assert.dom(".personalized-feed-dismiss").hasText("Hide this topic");
     assert.dom(".personalized-feed-menu").doesNotIncludeText("% match");
     await triggerKeyEvent(document.activeElement, "keydown", "Escape");
     assert.dom(".personalized-feed-menu").doesNotExist();
@@ -266,5 +288,45 @@ acceptance("Personalized feed", function (needs) {
     assert.dom(".personalized-feed-reasons").exists();
     await visit("/latest");
     assert.dom(".personalized-feed-reasons").doesNotExist();
+  });
+});
+
+acceptance("Personalized feed - mobile menu", function (needs) {
+  needs.mobileView();
+  setupFeed(needs);
+
+  test("keeps the topic title and new badge together and opens a mobile options modal", async function (assert) {
+    showNewBadge = true;
+    await visit("/personalized");
+
+    assert
+      .dom(".topic-item-metadata .personalized-feed-options")
+      .exists({ count: 2 });
+    assert.dom(".topic-item-metadata > .main-link .raw-topic-link").exists();
+    assert.dom(".topic-item-metadata > .main-link .new-topic").exists();
+    assert
+      .dom(".topic-item-metadata > .main-link .personalized-feed-options")
+      .doesNotExist();
+    assert
+      .dom(".personalized-feed-options")
+      .hasAttribute(
+        "aria-label",
+        `Feed options for ${DiscoveryFixtures["/latest.json"].topic_list.topics[0].title}`
+      );
+    await click(".personalized-feed-options");
+
+    assert
+      .dom('.fk-d-menu-modal[data-identifier="personalized-feed-options"]')
+      .exists();
+    assert.dom(".personalized-feed-menu").includesText("Why this topic?");
+    assert.dom(".personalized-feed-more").hasText("More like this");
+    assert.dom(".personalized-feed-less").hasText("Less like this");
+    assert.dom(".personalized-feed-dismiss").hasText("Hide this topic");
+    await triggerKeyEvent(document.activeElement, "keydown", "Escape");
+
+    assert.dom(".personalized-feed-menu").doesNotExist();
+    assert.dom(".personalized-feed-options").isFocused();
+    assert.strictEqual(currentURL(), "/personalized");
+    assert.strictEqual(feedback, null);
   });
 });

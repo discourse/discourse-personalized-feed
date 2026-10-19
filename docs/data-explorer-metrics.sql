@@ -1,0 +1,43 @@
+-- Daily personalized feed aggregates, retained for 90 UTC calendar days.
+-- A scheduled job snapshots cumulative Redis counters every 15 minutes, including
+-- while the plugin is disabled. Run after migrations and the first flush.
+-- No per-user/topic event ledger or historical backfill is stored. Missing days
+-- mean no saved observations, not necessarily zero usage. Still-retained Redis
+-- counters can be captured on the first flush.
+-- Events since the last successful flush may be lost if Redis is cleared.
+-- first_saved_at shows when the oldest retained daily row was first persisted;
+-- first_retained_day is the earliest observed day still retained, not a promise
+-- of complete measurement since that date. Today's row remains partial.
+-- minutes_since_last_flush is the row's snapshot age; old days naturally stop
+-- refreshing once their Redis counters expire after 30 days.
+-- Users are omitted: daily distinct counts cannot be summed into weekly uniques.
+-- The admin's approximate 7-day users figure is a live Redis HLL union and may
+-- reset after Redis loss even while the SQL event totals remain available.
+-- Availability and share use only measured first pages. Older visit counters
+-- may predate first-page measurement, so sessions is not the denominator.
+SELECT
+  day,
+  sessions AS feed_visits,
+  measured_visits,
+  eligible_personalized_visits,
+  ROUND(
+    100.0 * eligible_personalized_visits / NULLIF(measured_visits, 0),
+    2
+  ) AS personalized_available_pct,
+  personalized_first_page_topics,
+  first_page_topics,
+  ROUND(
+    100.0 * personalized_first_page_topics / NULLIF(first_page_topics, 0),
+    2
+  ) AS personalized_first_page_share_pct,
+  served AS topics_served,
+  exposed AS topics_exposed,
+  opened AS topics_opened,
+  last_flushed_at,
+  ROUND(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_flushed_at)) / 60, 1)
+    AS minutes_since_last_flush,
+  MIN(day) OVER () AS first_retained_day,
+  MIN(created_at) OVER () AS first_saved_at
+FROM personalized_feed_daily_metrics
+WHERE last_flushed_at IS NOT NULL
+ORDER BY day DESC

@@ -4,7 +4,13 @@ module Jobs
     sidekiq_options queue: "low", retry: false
     def execute(args)
       user = User.find_by(id: args[:user_id])
-      PersonalizedFeed::Feed::Prepare.call(user, revision: args[:revision]) if user
+      if user
+        PersonalizedFeed::Feed::Prepare.call(
+          user,
+          revision: args[:revision],
+          generation: args[:generation],
+        )
+      end
     rescue StandardError => error
       Discourse.cache.write(
         "pf:health",
