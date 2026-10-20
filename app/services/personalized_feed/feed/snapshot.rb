@@ -77,7 +77,7 @@ module PersonalizedFeed
       end
 
       def self.invalidate(user_id)
-        State.invalidate(user_id)
+        State.invalidate(user_id, retain_inventory: true)
       end
 
       def self.fetch(user, token = nil)
@@ -95,10 +95,13 @@ module PersonalizedFeed
         State.activate(user)
         revision = State.version(user.id)
         token = SecureRandom.hex(16)
+        personalized_candidate_ids = []
+        rows = Build.call(user) { |ids| personalized_candidate_ids = ids }
         snapshot = {
           token:,
           revision:,
-          rows: Build.call(user).map { |row| row.slice(:topic_id, :source) },
+          rows: rows.map { |row| row.slice(:topic_id, :source) },
+          personalized_candidate_ids:,
           version: Build::VERSION,
           created_at: Time.current.to_i,
           issued: {

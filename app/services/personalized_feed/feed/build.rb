@@ -6,16 +6,28 @@ module PersonalizedFeed
       LIMIT = 300
       def self.call(user)
         inventory = PersonalizedFeed.opted_out?(user) ? nil : Prepare.inventory(user.id)
-        Prepare.enqueue(user.id) unless PersonalizedFeed.opted_out?(user)
+        if !PersonalizedFeed.opted_out?(user) && Prepare.refresh_needed?(user.id, inventory)
+          Prepare.enqueue(user.id)
+        end
         semantic = (inventory&.dig(:candidates) || []).index_by { |c| c[:topic_id] }
+        excluded_seeds =
+          Feedback.where(user_id: user.id).where("dismissed OR excluded_seed").select(:topic_id)
         valid_seeds =
           TopicScope
             .eligible
-            .where(id: semantic.values.filter_map { |c| c[:seed_id] })
+            .where(id: semantic.values.flat_map { |c| [c[:seed_id], c[:penalty_seed_id]].compact })
+            .where.not(id: excluded_seeds)
             .pluck(:id)
             .to_set
+        semantic.each_value do |candidate|
+          if candidate[:seed_id] && !valid_seeds.include?(candidate[:seed_id])
+            candidate[:score] = 0.0
+            candidate[:seed_id] = nil
+          end
+          candidate[:penalty] = 0.0 if valid_seeds.exclude?(candidate[:penalty_seed_id])
+        end
         semantic.delete_if do |_, candidate|
-          candidate[:seed_id] && !valid_seeds.include?(candidate[:seed_id])
+          candidate[:score].to_f <= 0 && candidate[:penalty].to_f <= 0
         end
         hot =
           TopicHotScore
@@ -77,6 +89,7 @@ module PersonalizedFeed
               seed_id: candidate&.dig(:seed_id),
             }
           end
+        yield rows.filter_map { |row| row[:topic_id] if row[:source] == "semantic" } if block_given?
         rows.sort_by! { |row| [-row[:score], -row[:topic_id]] }
         # Greedy category soft-diversity and an exploration slot every tenth item.
         # Exhaustion relaxes diversity rather than returning an empty list.

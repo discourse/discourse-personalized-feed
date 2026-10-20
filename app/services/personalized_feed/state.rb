@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 module PersonalizedFeed
-  # Rebuildable, explicitly bounded state; durable choices remain in Feedback.
-  # Separate hash fields let reading updates touch only the small pending buffer.
+  # Disposable buffers and delivery state; prepared evidence lives in UserState.
   class State
     TTL = 30.days
     ACTIVE_FOR = 1.day
@@ -9,11 +8,7 @@ module PersonalizedFeed
     PENDING_LIMIT = 64
     EXPOSURE_LIMIT = 200
     SNAPSHOT_LIMIT = 3
-    TRANSIENT_TTLS = {
-      "snapshots" => 30.minutes,
-      "inventory" => 1.hour,
-      "exposures" => 7.days,
-    }.freeze
+    TRANSIENT_TTLS = { "snapshots" => 30.minutes, "exposures" => 7.days }.freeze
 
     def self.transient_key(user_id, field)
       "#{key(user_id)}:#{field}"
@@ -22,21 +17,31 @@ module PersonalizedFeed
     def self.clear(user_id)
       Discourse.redis.del(
         key(user_id),
-        *(["pending"] + TRANSIENT_TTLS.keys).map { |field| transient_key(user_id, field) },
+        *(%w[pending batch] + TRANSIENT_TTLS.keys).map { |field| transient_key(user_id, field) },
+      )
+      clear_legacy(user_id)
+    end
+
+    def self.clear_legacy(user_id)
+      legacy = "pf:v4:user:#{user_id}"
+      Discourse.redis.del(
+        legacy,
+        *%w[pending inventory snapshots exposures].map { |field| "#{legacy}:#{field}" },
       )
     end
+    private_class_method :clear_legacy
 
     def self.execute(script, keys, args)
       script.eval(Discourse.redis, keys.map { |key| Discourse.redis.namespace_key(key) }, args)
     end
 
     def self.key(user_id)
-      "pf:v4:user:#{user_id}"
+      "pf:v5:user:#{user_id}"
     end
 
     def self.read(user_id, field, default = nil)
       value =
-        if TRANSIENT_TTLS.key?(field)
+        if TRANSIENT_TTLS.key?(field) || field == "batch"
           Discourse.redis.get(transient_key(user_id, field))
         elsif field == "pending"
           Discourse.redis.hget(transient_key(user_id, field), "data")
@@ -73,12 +78,41 @@ module PersonalizedFeed
     INVALIDATE = DiscourseRedis::EvalHelper.new <<~LUA
       redis.call('hset', KEYS[1], 'revision', ARGV[1])
       redis.call('hdel', KEYS[1], 'queued_until')
-      redis.call('del', KEYS[2], KEYS[3])
-      if ARGV[2] ~= '' then redis.call('del', KEYS[4]) end
-      if ARGV[2] ~= '' then redis.call('hset', KEYS[1], 'enabled', ARGV[2]) end
-      if ARGV[2] == '0' then redis.call('hdel', KEYS[1], 'profile', 'bootstrapped', 'action_scanned_at') end
+      redis.call('del', KEYS[2])
+      if ARGV[2] ~= '' then
+        redis.call('del', KEYS[3], KEYS[4])
+        redis.call('hset', KEYS[1], 'enabled', ARGV[2])
+      end
       redis.call('expire', KEYS[1], ARGV[3])
     LUA
+    CAPTURE = DiscourseRedis::EvalHelper.new <<~LUA
+      if redis.call('hget', KEYS[1], 'revision') ~= ARGV[1] then return nil end
+      local batch = redis.call('get', KEYS[3])
+      if batch then return batch end
+      local data = cjson.decode(redis.call('hget', KEYS[2], 'data') or '{}')
+      batch = cjson.encode({token = ARGV[2], data = data})
+      redis.call('setex', KEYS[3], 86400, batch)
+      redis.call('del', KEYS[2])
+      return batch
+    LUA
+    ACKNOWLEDGE = DiscourseRedis::EvalHelper.new <<~LUA
+      local batch = redis.call('get', KEYS[1])
+      if batch and cjson.decode(batch).token == ARGV[1] then redis.call('del', KEYS[1]) end
+    LUA
+
+    def self.capture(user_id, revision)
+      value =
+        execute(
+          CAPTURE,
+          [key(user_id), transient_key(user_id, "pending"), transient_key(user_id, "batch")],
+          [revision, SecureRandom.hex(16)],
+        )
+      JSON.parse(value, symbolize_names: true) if value
+    end
+
+    def self.acknowledge(user_id, token)
+      execute(ACKNOWLEDGE, [transient_key(user_id, "batch")], [token])
+    end
 
     def self.activate(user)
       User.transaction do
@@ -97,13 +131,36 @@ module PersonalizedFeed
       end
     end
 
-    def self.invalidate(user_id, opted_out: nil)
-      enabled = opted_out.nil? ? "" : (opted_out ? "0" : "1")
-      execute(
-        INVALIDATE,
-        [key(user_id), *%w[inventory snapshots pending].map { |f| transient_key(user_id, f) }],
-        [SecureRandom.hex(16), enabled, TTL.to_i],
-      )
+    def self.invalidate(user_id, opted_out: nil, retain_inventory: false)
+      User.transaction do
+        return unless User.lock.find_by(id: user_id)
+        durable = UserState.for_update(user_id)
+        durable.generation = SecureRandom.hex(16)
+        durable.preparation_token = ""
+        durable.preparation_needed = true
+        unless retain_inventory && opted_out.nil?
+          durable.candidates = []
+          durable.inventory_expires_at = nil
+          durable.model = ""
+        end
+        if opted_out == true
+          durable.profile = []
+          durable.bootstrapped = false
+          durable.action_scanned_at = nil
+          durable.consumed_batch_token = ""
+        end
+        durable.save!
+        enabled = opted_out.nil? ? "" : (opted_out ? "0" : "1")
+        execute(
+          INVALIDATE,
+          [
+            key(user_id),
+            *%w[snapshots pending batch].map { |field| transient_key(user_id, field) },
+          ],
+          [SecureRandom.hex(16), enabled, TTL.to_i],
+        )
+        clear_legacy(user_id) if opted_out == true
+      end
     end
 
     def self.active?(user_id)

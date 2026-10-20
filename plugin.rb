@@ -27,6 +27,7 @@ register_svg_icon "wand-magic-sparkles"
 # rubocop:disable Discourse/Plugins/UsePluginInstanceOn
 DiscourseEvent.on(:user_destroyed) do |user|
   PersonalizedFeed::Feedback.where(user_id: user.id).delete_all
+  PersonalizedFeed::UserState.where(user_id: user.id).delete_all
   PersonalizedFeed::State.clear(user.id)
 end
 # rubocop:enable Discourse/Plugins/UsePluginInstanceOn

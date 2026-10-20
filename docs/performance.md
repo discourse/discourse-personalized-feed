@@ -28,6 +28,50 @@ identified a redundant `topics.id IN (SELECT topics.id ...)` semi-join doing rep
 Applying the plugin eligibility conditions directly to the core guarded relation eliminated
 that plan, without dropping permission, exclusion, mute, or delivery-time checks.
 
+## Local probe before the storage split, 2026-10-19
+
+On the local development host, Core `0d2e57325b5` and the plugin working tree based on
+`f0715cea85d` with retained inventory and background refresh changes:
+
+| Construction | Three-sample range | SQL statements | SQL writes | Topic objects |
+| --- | --- | --- | --- | --- |
+| Latest | 21.98–26.71 ms | 8 | 0 | 30 |
+| Personalized first page | 47.38–63.22 ms | 15 | 0 | 30 |
+| Personalized second page | 22.89–31.83 ms | 7 | 0 | 30 |
+
+Reading-buffer service samples were 1.38, 0.19 and 0.15 ms, with zero SQL statements.
+The probe passed (1 example, seed 4426). Different hosts and Core versions make these
+timings unsuitable for a regression comparison with the earlier container results.
+
+The inventory contains 119 candidates, and the embedding model key is stubbed. This omits
+real model-configuration checks as well as embedding retrieval. The browser also awaits
+`/personalized-feed/preferences.json` after loading the list; at this revision that endpoint
+calculated seeds synchronously, including activity queries and a history bootstrap until
+preparation had published. This additional request is outside the probe. Returning lightweight status with
+the list and loading detailed seeds when the preferences modal opens would remove that work
+from ordinary feed navigation.
+
+## Local probe after the storage split, 2026-10-19
+
+The same fixture now reads prepared inventory from Postgres:
+
+| Construction | Three-sample range | SQL statements | SQL writes | Topic objects |
+| --- | --- | --- | --- | --- |
+| Latest | 38.99–41.99 ms | 8 | 0 | 30 |
+| Personalized first page | 36.65–45.41 ms | 17 | 0 | 30 |
+| Personalized second page | 21.70–23.74 ms | 7 | 0 | 30 |
+
+The first page adds two database reads for inventory and refresh status. Reading-buffer samples
+were 0.65, 0.27 and 0.17 ms, still with zero SQL. The probe passed (1 example, seed 40777).
+Host load varied, including a concurrent lint run; these timings do not establish a speedup or
+production capacity. Query counts and the absence of browsing-time SQL writes are the useful
+structural checks. Background preparation and periodic reporting do write to Postgres.
+
+Preferences now read the saved profile and current explicit choices, avoiding the historical
+activity scan during navigation. The additional HTTP request remains outside this probe.
+The storage split was chosen for durable prepared state, reduced retained Redis payload, and
+SQL reporting, not on evidence that Postgres is faster than Redis.
+
 ## Structural guarantees versus unmeasured scale
 
 - No SQL row per serve, exposure, open or reading increment.
@@ -36,6 +80,27 @@ that plan, without dropping permission, exclusion, mute, or delivery-time checks
 - Capped per-user/site preparation concurrency via expiring owner leases and fenced publication.
 - Only page-sized Topic hydration.
 
-These do not make costs independent of active-user count. Redis memory, large-site query plans,
+These do not make costs independent of active-user count. Postgres storage and write volume,
+Redis memory, large-site query plans,
 cache hit rates, first-bootstrap scans, vector retrieval cost and queue capacity still need
 representative production-sized benchmarking before a broad rollout.
+
+Specific capacity questions remain:
+
+- Each new snapshot fetches the shared hot/recent pools again. Their result sizes are capped,
+  but query work still depends on production data and eligibility filters.
+- Only two preparation leases are available per site. A job that cannot acquire a slot exits;
+  a later feed visit can retry after the request throttle. This protects the database but can
+  delay fresh personalization during bursts. Measure preparation duration, slot contention,
+  queue delay and inventory age before changing the concurrency cap.
+- A preparation can perform up to 18 neighbor lookups. Shared one-hour caching helps, but
+  cold-cache throughput is unmeasured; the two-second timeout applies to each search.
+- Prepared pools and profiles now occupy Postgres storage with indexed expiry cleanup.
+  Measure JSONB update volume, cleanup cost and database cache behavior at realistic user counts.
+- Redis still holds snapshots, exposures, pending/captured reading, counters and shared caches.
+  Per-user caps remain fixed, but total Redis memory and event-processing load grow with feed use.
+
+Data Explorer can inspect feedback, prepared pools and saved daily delivery totals. Queue
+behavior, Redis memory and request latency still require application/Sidekiq/Redis monitoring
+or a representative load test. The backend suite covers publication/acknowledgement failures,
+Redis reset, stale workers, expiry and concurrent metric flushes; it is not a load test.

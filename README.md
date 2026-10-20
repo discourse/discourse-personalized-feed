@@ -21,18 +21,24 @@ On core versions with the plugin homepage registry, admins can select this topic
 homepage. The canonical feed URL remains available. Ineligible authenticated users fall back
 to Latest at `/`; anonymous visitors use core's homepage fallback.
 
-## Bounded state, not interaction ledgers
+## Storage and retention
 
-Only explicit user feedback is stored durably in plugin database tables. Rebuildable state is
-held in site-namespaced Redis with fixed per-user limits:
+Postgres stores explicit feedback, a bounded prepared profile and recommendation pool per user,
+and daily usage totals. Site-namespaced Redis handles frequent browsing updates and coordination.
+There is no SQL row per reading increment, impression, open, or feed visit.
 
-| State | Limit | Expiry |
-| --- | --- | --- |
-| Inferred profile | 48 evidence topics | 30 days since feed activation |
-| Coalesced pending activity | 64 topics | 24 hours since last accepted increment |
-| Prepared recommendations | 300 candidates | 1 hour |
-| Recent exposure history | 200 topics | 7 days |
-| Feed snapshots | 3, each up to 300 compact rows | 30 minutes |
+| State | Store | Limit | Expiry |
+| --- | --- | --- | --- |
+| Inferred profile | Postgres | 48 evidence topics per user | 30 days after preparation |
+| Prepared recommendations | Postgres | 300 candidates per user | 24-hour target + 6-hour grace |
+| Coalesced reading activity | Redis | 64 pending topics and one bounded preparation batch | 24 hours |
+| Recent exposure history | Redis | 200 topics per user | 7 days |
+| Feed snapshots | Redis | 3 per user, each up to 300 compact rows | 30 minutes |
+| Daily usage totals | Postgres | One row per UTC date | 90 days |
+
+Ordinary feed visits refresh recommendations in the background when they are more than an hour
+old. The last usable pool serves immediately; publication does not change an open snapshot.
+Database cleanup retires expired pools independently of their longer-lived profiles.
 
 Reading collection requires a feed visit within the preceding 24 hours. Merely belonging to an
 allowed group does not start collection. Reading callbacks update a capped Redis buffer; they
@@ -43,9 +49,16 @@ minutes. Worker leases prevent concurrent preparation for one user and limit an 
 preparations. Vector queries have a two-second statement timeout. Busy/failed preparation does
 not block serving the fallback.
 
-Visits, served rows, exposures, and opens are short-lived daily aggregate counters, not per-row
-SQL events. Approximate unique visitor counts use namespaced HyperLogLog keys. Counts are
-best-effort diagnostics, not billing-grade analytics or proof of engagement lift.
+Visits, served rows, exposures, and opens increment Redis counters. A scheduled job checkpoints
+their totals into Postgres without resetting the live counters. Repeated flushes do not count
+the same increments twice. Approximate seven-day unique visitors still use Redis HyperLogLog;
+daily visitor estimates must not be added to calculate weekly visitors. Counters not yet flushed
+can be lost if Redis data is lost. These remain best-effort diagnostics, not proof of engagement lift.
+
+Use [daily metrics](docs/data-explorer-metrics.sql) and
+[prepared inventory](docs/data-explorer-inventory.sql), alongside
+[saved feedback](docs/data-explorer-feedback.sql), in Data Explorer. Prepared pools describe
+available recommendations; the daily delivery counters describe what was actually served.
 
 ## Scope and privacy
 
@@ -55,8 +68,8 @@ best-effort diagnostics, not billing-grade analytics or proof of engagement lift
   snapshots, and prevents in-flight work from republishing them. Explicit feedback persists.
 - Core Discourse reading history is unchanged. Re-enabling can bootstrap from it again.
 - Exposure state and aggregate diagnostics still operate for the non-personalized feed.
-- Redis eviction safely loses derived state: a cold fallback/bootstrap is preferable to
-  requiring permanent interaction history. Expired/evicted snapshots require a fresh feed visit.
+- Redis loss can discard unprocessed reading, exposure state and snapshots; saved profiles and
+  recommendation pools survive. Expired/evicted snapshots require a fresh feed visit.
 - Existing embedding generation/provider configuration remains Discourse AI's responsibility;
   this plugin requests no new inference.
 
@@ -66,6 +79,11 @@ Post-deployment migrations remove both the original named-interest catalog and t
 reading/session/event ledgers. This is intentional replacement, not historical data conversion.
 Back up prototype data before migrating if you need it. Durable topic feedback and the user's
 opt-out preference are retained. Previous short-lived caches expire naturally.
+
+The Postgres/Redis split uses a new Redis user-state namespace. Old transient state expires
+naturally; inferred profiles and pools rebuild on demand into Postgres. Existing explicit
+feedback and opt-out choices remain in their database records. Daily metrics begin with the
+counter history available to the new reporting job; missing history is not reconstructed.
 
 See [architecture](docs/architecture.md), [release gates](docs/roadmap.md), and
 [local performance probe](docs/performance.md).

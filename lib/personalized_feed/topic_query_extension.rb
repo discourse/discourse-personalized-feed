@@ -2,9 +2,11 @@
 module PersonalizedFeed
   module TopicQueryExtension
     def list_personalized(snapshot: nil, cursor: 0)
+      fresh_visit = snapshot.blank?
       snapshot = Feed::Snapshot.fetch(@user, snapshot)
       rows = snapshot[:rows]
       remaining = rows.drop(cursor)
+      candidate_ids = fresh_visit && cursor.zero? ? snapshot[:personalized_candidate_ids] : []
       hidden = Feedback.where(user_id: @user.id, dismissed: true).select(:topic_id)
       # Filter BEFORE selecting a page. Keep the cursor in the immutable ranking
       # so permission/mute changes cannot cause earlier rows to be repeated.
@@ -15,7 +17,7 @@ module PersonalizedFeed
               page: 0,
               per_page: per_page_setting,
               limit: false,
-              topic_ids: remaining.map { |r| r[:topic_id] },
+              topic_ids: (remaining.map { |r| r[:topic_id] } + candidate_ids).uniq,
             ),
           )
           .where.not(id: hidden)
@@ -42,6 +44,17 @@ module PersonalizedFeed
       list.more_topics_url =
         "/personalized.json?snapshot=#{snapshot[:token]}&cursor=#{scanned}" if scanned < rows.length
       Feed::Snapshot.issue(@user.id, snapshot[:token], page.map(&:id))
+      if fresh_visit && cursor.zero?
+        Feed::Metrics.record(
+          @user.id,
+          measured_visits: 1,
+          eligible_personalized_visits:
+            candidate_ids.any? { |topic_id| eligible_ids.include?(topic_id) } ? 1 : 0,
+          personalized_first_page_topics:
+            selected.count { |row| row[:source] == "semantic" && topics.key?(row[:topic_id]) },
+          first_page_topics: page.length,
+        )
+      end
       list
     end
   end

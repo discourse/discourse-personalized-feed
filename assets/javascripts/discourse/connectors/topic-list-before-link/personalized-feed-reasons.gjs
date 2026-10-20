@@ -80,6 +80,7 @@ export default class PersonalizedFeedReasons extends Component {
                     class="personalized-feed-more"
                     @action={{fn this.feedback menu.close "more"}}
                     @disabled={{this.saving}}
+                    @icon="thumbs-up"
                     @label="personalized_feed.more"
                   />
                 </dropdown.item>
@@ -88,14 +89,17 @@ export default class PersonalizedFeedReasons extends Component {
                     class="personalized-feed-less"
                     @action={{fn this.feedback menu.close "less"}}
                     @disabled={{this.saving}}
+                    @icon="thumbs-down"
                     @label="personalized_feed.less"
                   />
                 </dropdown.item>
+                <dropdown.divider />
                 <dropdown.item>
                   <DButton
                     class="personalized-feed-dismiss"
                     @action={{fn this.feedback menu.close "dismiss"}}
                     @disabled={{this.saving}}
+                    @icon="eye-slash"
                     @label="personalized_feed.dismiss"
                   />
                 </dropdown.item>

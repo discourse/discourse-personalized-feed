@@ -3,6 +3,7 @@ import { test } from "qunit";
 import { cloneJSON } from "discourse/lib/object";
 import DiscoveryFixtures from "discourse/tests/fixtures/discovery-fixtures";
 import { acceptance } from "discourse/tests/helpers/qunit-helpers";
+import { i18n } from "discourse-i18n";
 
 for (const mobile of [false, true]) {
   acceptance(
@@ -86,7 +87,7 @@ for (const mobile of [false, true]) {
 
       test("selects only the current tab through Latest → For you → Latest", async function (assert) {
         await visit("/latest");
-        await assertSelected(assert, "latest", "Latest");
+        await assertSelected(assert, "latest", i18n("filters.latest.title"));
 
         await click(".nav-item_personalized > a");
         assert.strictEqual(currentURL(), "/personalized");
@@ -94,7 +95,7 @@ for (const mobile of [false, true]) {
 
         await click(".nav-item_latest > a");
         assert.strictEqual(currentURL(), "/latest");
-        await assertSelected(assert, "latest", "Latest");
+        await assertSelected(assert, "latest", i18n("filters.latest.title"));
       });
 
       test("selects direct visits and clears selection on other modes", async function (assert) {
@@ -102,7 +103,7 @@ for (const mobile of [false, true]) {
         await assertSelected(assert, "personalized", "For you");
 
         await click(".nav-item_top > a");
-        await assertSelected(assert, "top", "Top");
+        await assertSelected(assert, "top", i18n("filters.top.title"));
 
         await click(".nav-item_personalized > a");
         await assertSelected(assert, "personalized", "For you");

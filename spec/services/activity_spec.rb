@@ -52,9 +52,18 @@ RSpec.describe PersonalizedFeed::Activity::RecordReading do
     private_topic =
       Fabricate(:topic_with_op, category: Fabricate(:private_category, group: Fabricate(:group)))
     described_class.call(user_id: user.id, topic_id: private_topic.id, msecs: 30_000)
-    expect(PersonalizedFeed::Activity::Seeds.call(user).map { |s| s[:topic_id] }).to eq([topic.id])
+    expect(
+      PersonalizedFeed::Activity::Seeds
+        .call(user, profile: PersonalizedFeed::Activity::Seeds.profile(user)[:rows])
+        .map { |s| s[:topic_id] },
+    ).to eq([topic.id])
     PersonalizedFeed::Feedback.create!(user:, topic:, excluded_seed: true)
-    expect(PersonalizedFeed::Activity::Seeds.call(user)).to be_empty
+    expect(
+      PersonalizedFeed::Activity::Seeds.call(
+        user,
+        profile: PersonalizedFeed::Activity::Seeds.profile(user)[:rows],
+      ),
+    ).to be_empty
   end
 
   it "rescues eligibility failures after core reading is saved" do

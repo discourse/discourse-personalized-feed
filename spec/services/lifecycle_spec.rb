@@ -5,6 +5,7 @@ RSpec.describe PersonalizedFeed do
   fab!(:topic, :topic_with_op)
   fab!(:neighbor, :topic_with_op)
   before do
+    PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
     PersonalizedFeed::State.activate(user)
@@ -55,13 +56,16 @@ RSpec.describe PersonalizedFeed do
 
   it "cleans up feedback and state on real deletion while the plugin is disabled" do
     feedback = PersonalizedFeed::Feedback.create!(user:, topic:, affinity: 1)
-    PersonalizedFeed::State.write(user.id, "inventory", { candidates: [topic.id] })
+    store_inventory(user.id, { candidates: [topic.id] })
+    Discourse.redis.set("pf:v4:user:#{user.id}", "legacy evidence")
     SiteSetting.personalized_feed_enabled = false
 
     UserDestroyer.new(admin).destroy(user)
 
     expect(user).to be_destroyed
     expect(PersonalizedFeed::Feedback.exists?(feedback.id)).to eq(false)
+    expect(PersonalizedFeed::UserState.where(user_id: user.id)).not_to exist
+    expect(Discourse.redis.exists?("pf:v4:user:#{user.id}")).to eq(false)
     expect(Discourse.redis.exists?(PersonalizedFeed::State.key(user.id))).to eq(false)
     expect(
       Discourse.redis.exists?(PersonalizedFeed::State.transient_key(user.id, "inventory")),
