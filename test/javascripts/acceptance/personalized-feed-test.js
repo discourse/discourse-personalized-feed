@@ -269,19 +269,66 @@ acceptance("Personalized feed", function (needs) {
     assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
   });
 
-  test("lets a user exclude evidence and turn personalization off", async function (assert) {
+  test("lets a user exclude and restore evidence and toggle personalization", async function (assert) {
     await visit("/personalized");
     await click(".personalized-feed-tune");
+    const toggle = ".personalized-feed-preferences [role='switch']";
+    const seed = ".personalized-feed-preferences__seed";
+    const seedAction = ".personalized-feed-preferences__seed-action";
+
+    assert.dom(toggle).hasAttribute("aria-checked", "true");
+    assert.dom(seed).includesText("A discussion I read");
     assert
-      .dom(".personalized-feed-preferences")
-      .includesText("A discussion I read");
-    await click(".personalized-feed-preferences li button");
+      .dom(seedAction)
+      .hasAttribute(
+        "aria-label",
+        "Exclude A discussion I read from personalization"
+      );
+    await click(seedAction);
     assert.strictEqual(feedback.mode, "exclude_seed");
-    await click(".personalized-feed-preferences input[type='checkbox']");
+    assert.dom(seed).includesText("Excluded from personalization");
+    assert.dom(seedAction).hasText("Restore");
+
+    await click(seedAction);
+    assert.strictEqual(feedback.mode, "restore_seed");
+    assert.dom(".personalized-feed-preferences__seed-status").doesNotExist();
+    assert.dom(seedAction).hasText("Exclude");
+
+    await click(toggle);
     assert.true(disabled);
+    assert.dom(toggle).hasAttribute("aria-checked", "false");
+    assert.dom(seed).doesNotExist();
     assert
       .dom(".personalized-feed-preferences")
-      .includesText("Core Discourse reading history is unchanged");
+      .includesText("Your Discourse reading history is unchanged");
+
+    await click(toggle);
+    assert.false(disabled);
+    assert.dom(toggle).hasAttribute("aria-checked", "true");
+    assert.dom(seed).exists();
+
+    await click(".personalized-feed-preferences__done");
+    assert.dom(".personalized-feed-preferences").doesNotExist();
+  });
+
+  test("keeps evidence unchanged after a failed save and allows retrying", async function (assert) {
+    await visit("/personalized");
+    await click(".personalized-feed-tune");
+    failFeedback = true;
+
+    await click(".personalized-feed-preferences__seed-action");
+    assert.dom(".personalized-feed-preferences .alert-error").exists();
+    assert
+      .dom(".personalized-feed-preferences__seed-action")
+      .hasText("Exclude");
+    assert.dom(".personalized-feed-preferences__seed-action").isEnabled();
+
+    failFeedback = false;
+    await click(".personalized-feed-preferences__seed-action");
+    assert.dom(".personalized-feed-preferences .alert-error").doesNotExist();
+    assert
+      .dom(".personalized-feed-preferences__seed-action")
+      .hasText("Restore");
   });
   test("does not keep feed tracking or controls on Latest", async function (assert) {
     await visit("/personalized");
