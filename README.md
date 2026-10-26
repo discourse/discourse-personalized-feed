@@ -21,6 +21,20 @@ On core versions with the plugin homepage registry, admins can select this topic
 homepage. The canonical feed URL remains available. Ineligible authenticated users fall back
 to Latest at `/`; anonymous visitors use core's homepage fallback.
 
+## Recommendation freshness
+
+Recommendations search three last-post age ranges: up to 30 days, 31–180 days, and
+181–365 days. Each range gets a bounded candidate budget; hourly public-topic counts
+redistribute unused capacity without shrinking the time windows on busy sites. Matches
+share a relevance ordering across ranges. The complete ranking score decays after a
+30-day grace period, with a 90-day half-life. Creation time is used when last-post time
+is missing; bump-only activity does not make an old discussion recent.
+
+Topics with no posts in over a year are backfill: they follow younger topics and are
+excluded from every page when the reader has enough eligible younger topics to fill
+the first page. Mutes, dismissals, and visibility are applied before that decision.
+Read-state handling is unchanged; never-read topics do not receive a separate boost.
+
 ## Storage and retention
 
 Postgres stores explicit feedback, a bounded prepared profile and recommendation pool per user,
@@ -64,6 +78,9 @@ Use [daily metrics](docs/data-explorer-metrics.sql) and
 [prepared inventory](docs/data-explorer-inventory.sql), alongside
 [saved feedback](docs/data-explorer-feedback.sql), in Data Explorer. Prepared pools describe
 available recommendations; the daily delivery counters describe what was actually served.
+The daily query also reports first-page age bands and successful preparations that searched
+the archive. These counters start at rollout, without historical reconstruction. Use the
+[topic activity query](docs/data-explorer-topic-freshness.sql) to inspect the site's supply.
 
 ## Scope and privacy
 

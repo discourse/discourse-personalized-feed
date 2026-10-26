@@ -107,6 +107,29 @@ module PersonalizedFeed
                   candidates[id][:score] < score
               end
           end
+          positive_ids = candidates.filter_map { |id, candidate| id if candidate[:score].positive? }
+          eligible = TopicQuery.new(user).personalized_eligible_topics(positive_ids)
+          archive_needed =
+            TopicActivity
+              .in_band(eligible, 0, 365)
+              .limit(TopicQuery::DEFAULT_PER_PAGE_COUNT)
+              .count < TopicQuery::DEFAULT_PER_PAGE_COUNT
+          if archive_needed
+            seeds.each do |seed|
+              unless Discourse.redis.get(lock_key) == owner && Discourse.redis.get(slot) == owner
+                return nil
+              end
+              topic = topics[seed[:topic_id]]
+              next unless topic
+              Semantic::Neighbors
+                .call(topic, mode: :archive)
+                .each_with_index do |id, rank|
+                  score = seed[:weight] / Math.sqrt(rank + 1)
+                  candidates[id] = { topic_id: id, score:, seed_id: topic.id } if !candidates[id] ||
+                    candidates[id][:score] < score
+                end
+            end
+          end
           negatives =
             Feedback
               .where(user_id: user.id, affinity: -1, excluded_seed: false, dismissed: false)
@@ -120,7 +143,9 @@ module PersonalizedFeed
               unless Discourse.redis.get(lock_key) == owner && Discourse.redis.get(slot) == owner
                 return nil
               end
-              ([topic.id] + Semantic::Neighbors.call(topic)).each_with_index do |id, rank|
+              (
+                [topic.id] + Semantic::Neighbors.call(topic, mode: :all)
+              ).each_with_index do |id, rank|
                 row = candidates[id] ||= { topic_id: id, score: 0.0, seed_id: nil }
                 penalty = 0.7 / Math.sqrt(rank + 1)
                 if penalty > row[:penalty].to_f
@@ -131,8 +156,28 @@ module PersonalizedFeed
             end
           fresh = User.find_by(id: user.id)
           return unless PersonalizedFeed.enabled_for?(fresh) && !PersonalizedFeed.opted_out?(fresh)
+          activity =
+            TopicQuery
+              .new(user)
+              .personalized_eligible_topics(candidates.keys)
+              .reorder(nil)
+              .pluck("topics.id", Arel.sql(TopicActivity::SQL))
+              .to_h
           inventory = {
-            candidates: candidates.values.sort_by { |c| -c[:score] }.first(300),
+            candidates:
+              candidates
+                .values
+                .select { |candidate| activity.key?(candidate[:topic_id]) }
+                .sort_by do |candidate|
+                  age = TopicActivity.age_days(activity.fetch(candidate[:topic_id]), nil)
+                  [
+                    candidate[:score].positive? ? 0 : 1,
+                    age > 365 ? 1 : 0,
+                    -candidate[:score] * TopicActivity.multiplier(age),
+                    -candidate[:topic_id],
+                  ]
+                end
+                .first(300),
             model: Semantic::Neighbors.model_key,
             prepared_at: Time.current.to_i,
           }
@@ -149,6 +194,11 @@ module PersonalizedFeed
              )
             State.acknowledge(user.id, batch[:token])
             State.execute(PUBLISHED, [State.key(user.id)], [revision, Time.current.to_i])
+            Metrics.record(
+              user.id,
+              preparations: 1,
+              archive_preparations: archive_needed && seeds.present? ? 1 : 0,
+            )
             Discourse.cache.write(
               "pf:health",
               { last_success: Time.current, last_error: nil },

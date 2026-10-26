@@ -87,7 +87,7 @@ module PersonalizedFeed
           end
           snapshot = State.read(user.id, "snapshots", {})[token.to_sym]
           if !snapshot || snapshot[:created_at] < TTL.ago.to_i ||
-               snapshot[:revision] != State.version(user.id)
+               snapshot[:version] != Build::VERSION || snapshot[:revision] != State.version(user.id)
             raise Discourse::NotFound
           end
           return snapshot

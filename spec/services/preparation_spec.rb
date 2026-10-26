@@ -59,7 +59,8 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     )
     PersonalizedFeed::Semantic::Neighbors
       .stubs(:call)
-      .with do
+      .with do |candidate, options|
+        next false if options
         PersonalizedFeed::Activity::RecordReading.call(
           user_id: user.id,
           topic_id: topic.id,
@@ -68,6 +69,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
         true
       end
       .returns([])
+    PersonalizedFeed::Semantic::Neighbors.stubs(:call).with(topic, mode: :archive).returns([])
     described_class.call(user)
     expect(PersonalizedFeed::State.read(user.id, "pending")[topic.id.to_s.to_sym][:msecs]).to eq(
       20_000,
