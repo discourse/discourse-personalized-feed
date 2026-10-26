@@ -101,6 +101,66 @@ RSpec.describe "Activity-based personalized topic list" do
     expect(response.status).to eq(403)
   end
 
+  describe "archive backfill" do
+    it "keeps archived-age topics off every page when a reader has a full recent first page" do
+      freeze_time
+      TopicQuery.any_instance.stubs(:per_page_setting).returns(2)
+      recent = Fabricate(:topic_with_op, last_posted_at: 25.days.ago)
+      archive = Fabricate(:topic_with_op, last_posted_at: 4.years.ago, bumped_at: Time.current)
+      PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
+      store_inventory(
+        user.id,
+        {
+          candidates: [{ topic_id: archive.id, score: 1.0, seed_id: topic.id }],
+          prepared_at: 8.days.ago.to_i,
+        },
+      )
+
+      get "/personalized.json"
+      expect(response.status).to eq(200)
+      expect(topics.map { |row| row["id"] }).to contain_exactly(topic.id, recent.id)
+      expect(response.parsed_body.dig("topic_list", "more_topics_url")).to be_nil
+      snapshot = topics.first["personalized_snapshot"]
+      get "/personalized.json", params: { snapshot:, cursor: 2 }
+      expect(topics).to be_empty
+      expect(PersonalizedFeed::Feed::Metrics.summary).to include(
+        freshness_measured_visits: 1,
+        first_page_recent_topics: 2,
+        first_page_archive_topics: 0,
+      )
+
+      TopicUser.change(
+        user.id,
+        recent.id,
+        notification_level: TopicUser.notification_levels[:muted],
+      )
+      get "/personalized.json"
+      expect(topics.map { |row| row["id"] }).to eq([topic.id, archive.id])
+      expect(PersonalizedFeed::Feed::Metrics.summary).to include(
+        freshness_measured_visits: 2,
+        first_page_recent_topics: 3,
+        first_page_archive_topics: 1,
+      )
+    end
+
+    it "counts the four disjoint last-post age ranges on delivered first pages" do
+      freeze_time
+      [100, 250, 1000].each do |days|
+        Fabricate(:topic_with_op, last_posted_at: days.days.ago, bumped_at: Time.current)
+      end
+
+      get "/personalized.json"
+      expect(response.status).to eq(200)
+      expect(PersonalizedFeed::Feed::Metrics.summary).to include(
+        freshness_measured_visits: 1,
+        first_page_recent_topics: 1,
+        first_page_mid_age_topics: 1,
+        first_page_older_topics: 1,
+        first_page_archive_topics: 1,
+      )
+    end
+  end
+
   describe "fresh-build rate limiting" do
     before do
       RateLimiter.enable

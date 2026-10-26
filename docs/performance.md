@@ -74,6 +74,26 @@ SQL reporting, not on evidence that Postgres is faster than Redis.
 
 ## Structural guarantees versus unmeasured scale
 
+### Freshness retrieval probe, 2026-10-26
+
+The 120-topic warm-inventory probe after age-band retrieval changes measured:
+
+| Construction | Three-sample range | SQL statements | SQL writes | Topic objects |
+| --- | --- | --- | --- | --- |
+| Latest | 16.45–22.88 ms | 8 | 0 | 30 |
+| Personalized first page | 35.99–37.69 ms | 17 | 0 | 30 |
+| Personalized second page | 24.16–30.05 ms | 7 | 0 | 30 |
+
+An additional transactional probe inserted 5,000 synthetic public topics across 1,500 days.
+`EXPLAIN (ANALYZE, BUFFERS)` confirmed that the newest-50 query used
+`idx_topics_personalized_feed_activity`, with 0.079 ms execution time and no full topic sort.
+The uncached population summary took 6.35 ms including Ruby/database overhead. These are local
+fixture observations, not production latency estimates or a validation of million-topic sites.
+Vector integration tests use stored vectors with both cosine and inner-product distance;
+they establish retrieval behavior, not production recall or cold-cache throughput.
+
+### Remaining scale qualification
+
 - No SQL row per serve, exposure, open or reading increment.
 - Fixed budgets for derived user state and independent TTLs for transient data.
 - Preparation follows active feed use, not a periodic sweep or every reading callback.
@@ -93,8 +113,10 @@ Specific capacity questions remain:
   a later feed visit can retry after the request throttle. This protects the database but can
   delay fresh personalization during bursts. Measure preparation duration, slot contention,
   queue delay and inventory age before changing the concurrency cap.
-- A preparation can perform up to 18 neighbor lookups. Shared one-hour caching helps, but
-  cold-cache throughput is unmeasured; the two-second timeout applies to each search.
+- A preparation can perform up to 54 vector searches: three age bands for each of 12 seeds,
+  one archive pass per seed when needed, and one all-age pass for each of six negative seeds.
+  Shared one-hour caching helps, but cold-cache throughput is unmeasured; the two-second timeout
+  applies to each search, and the existing worker lease still fences long-running preparation.
 - Prepared pools and profiles now occupy Postgres storage with indexed expiry cleanup.
   Measure JSONB update volume, cleanup cost and database cache behavior at realistic user counts.
 - Redis still holds snapshots, exposures, pending/captured reading, counters and shared caches.

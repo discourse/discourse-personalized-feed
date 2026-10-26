@@ -15,6 +15,10 @@
 -- reset after Redis loss even while the SQL event totals remain available.
 -- Availability and share use only measured first pages. Older visit counters
 -- may predate first-page measurement, so sessions is not the denominator.
+-- Age bands use last_posted_at, falling back to created_at, at delivery time.
+-- Freshness counters start at rollout; older rows' zeros are not observations.
+-- Archive preparations count successful jobs that searched beyond one year,
+-- not visits that displayed archive topics. A search may return no matches.
 SELECT
   day,
   sessions AS feed_visits,
@@ -33,6 +37,13 @@ SELECT
   served AS topics_served,
   exposed AS topics_exposed,
   opened AS topics_opened,
+  freshness_measured_visits,
+  first_page_recent_topics AS first_page_topics_0_to_30_days,
+  first_page_mid_age_topics AS first_page_topics_31_to_180_days,
+  first_page_older_topics AS first_page_topics_181_to_365_days,
+  first_page_archive_topics AS first_page_topics_over_365_days,
+  preparations,
+  archive_preparations,
   last_flushed_at,
   ROUND(EXTRACT(EPOCH FROM (CURRENT_TIMESTAMP - last_flushed_at)) / 60, 1)
     AS minutes_since_last_flush,

@@ -12,6 +12,7 @@ module PersonalizedFeed
                  embeddings_available: !!Semantic::Neighbors.available?,
                  health: Discourse.cache.read("pf:health"),
                  ranking_version: Feed::Build::VERSION,
+                 topic_activity: Discourse.cache.read(TopicActivity.cache_key),
                )
     end
   end

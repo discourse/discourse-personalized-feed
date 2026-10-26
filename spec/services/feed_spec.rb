@@ -14,6 +14,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
   it "prepares semantic neighbors in a job and never retrieves vectors in a feed request" do
     PersonalizedFeed::Activity::Seeds.stubs(:call).returns([{ topic_id: seed.id, weight: 1.0 }])
     PersonalizedFeed::Semantic::Neighbors.expects(:call).with(seed).once.returns([related.id])
+    PersonalizedFeed::Semantic::Neighbors.stubs(:call).with(seed, mode: :archive).returns([])
     PersonalizedFeed::Feed::Prepare.call(user)
     rows = described_class.call(user)
     expect(rows.first[:topic_id]).to eq(related.id)
@@ -36,6 +37,28 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     expect(described_class.call(user).find { |r| r[:topic_id] == related.id }[:score]).to eq(
       before_score,
     )
+  end
+
+  it "decays relevance by last-post age while allowing stronger month-old matches to win" do
+    month_old = Fabricate(:topic_with_op, last_posted_at: 25.days.ago)
+    dormant = Fabricate(:topic_with_op, last_posted_at: 300.days.ago, bumped_at: Time.current)
+    store_inventory(
+      user.id,
+      {
+        candidates: [
+          { topic_id: related.id, score: 0.5, seed_id: seed.id },
+          { topic_id: month_old.id, score: 1.0, seed_id: seed.id },
+          { topic_id: dormant.id, score: 1.0, seed_id: seed.id },
+        ],
+      },
+    )
+
+    scores = described_class.call(user).to_h { |row| [row[:topic_id], row[:score]] }
+    expect(scores[month_old.id]).to be > scores[related.id]
+    expect(scores[dormant.id]).to be < scores[related.id]
+    dormant.update!(last_posted_at: Time.current)
+    revived = described_class.call(user).find { |row| row[:topic_id] == dormant.id }
+    expect(revived[:score]).to be > scores[related.id]
   end
 
   it "does not penalize served-but-unseen topics" do
