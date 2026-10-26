@@ -39,6 +39,63 @@ RSpec.describe "Activity-based personalized topic list" do
     expect(response.status).to eq(404)
   end
 
+  describe "GET /personalized.json for a returning reader" do
+    it "serves an eight-day-old pool while a background job prepares the next visit" do
+      freeze_time
+      related = Fabricate(:topic_with_op)
+      replacement = Fabricate(:topic_with_op)
+      private_topic = Fabricate(:topic_with_op)
+      muted = Fabricate(:topic_with_op)
+      dismissed = Fabricate(:topic_with_op)
+      PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
+      PersonalizedFeed::Semantic::Neighbors.stubs(:call).returns([replacement.id])
+      TopicUser.create!(user:, topic:, total_msecs_viewed: 30_000, last_visited_at: Time.current)
+      store_inventory(
+        user.id,
+        {
+          candidates:
+            [related, private_topic, muted, dismissed].map do |candidate|
+              { topic_id: candidate.id, score: 1.0, seed_id: topic.id }
+            end,
+          prepared_at: 8.days.ago.to_i,
+        },
+      )
+      private_topic.update!(category: Fabricate(:private_category, group: Fabricate(:group)))
+      TopicUser.change(user.id, muted.id, notification_level: TopicUser.notification_levels[:muted])
+      PersonalizedFeed::Feedback.create!(user:, topic: dismissed, dismissed: true)
+
+      expect { get "/personalized.json" }.to change { Jobs::PersonalizedFeedPrepare.jobs.size }.by(
+        1,
+      )
+
+      expect(response.status).to eq(200)
+      expect(topics.map { |row| row["id"] }).to contain_exactly(
+        topic.id,
+        related.id,
+        replacement.id,
+      )
+      expect(topics.first).to include(
+        "id" => related.id,
+        "personalized_reasons" => [{ "kind" => "semantic" }],
+      )
+      first_page = topics
+      snapshot = topics.first["personalized_snapshot"]
+      job_args = Jobs::PersonalizedFeedPrepare.jobs.last["args"].first.symbolize_keys
+      Jobs::PersonalizedFeedPrepare.new.execute(job_args)
+
+      get "/personalized.json", params: { snapshot: }
+      expect(response.status).to eq(200)
+      expect(topics).to eq(first_page)
+
+      expect { get "/personalized.json" }.not_to change { Jobs::PersonalizedFeedPrepare.jobs.size }
+      expect(response.status).to eq(200)
+      expect(topics.first).to include(
+        "id" => replacement.id,
+        "personalized_reasons" => [{ "kind" => "semantic" }],
+      )
+    end
+  end
+
   it "requires login", anonymous: true do
     get "/personalized.json"
     expect(response.status).to eq(403)

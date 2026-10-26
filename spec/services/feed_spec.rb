@@ -88,7 +88,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     expect { described_class.call(user) }.not_to change { Jobs::PersonalizedFeedPrepare.jobs.size }
   end
 
-  it "removes excluded positive and negative seed influence from a retained pool" do
+  it "removes excluded positive and negative seed influence from an eight-day-old pool" do
     negative = Fabricate(:topic_with_op)
     store_inventory(
       user.id,
@@ -103,7 +103,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
           },
         ],
         model: PersonalizedFeed::Semantic::Neighbors.model_key,
-        prepared_at: Time.current.to_i,
+        prepared_at: 8.days.ago.to_i,
       },
     )
     original = described_class.call(user).find { |row| row[:topic_id] == related.id }
@@ -114,6 +114,29 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     without_seed = described_class.call(user).find { |row| row[:topic_id] == related.id }
     expect(without_seed[:source]).to eq("fresh")
     expect(without_seed[:score]).to be < without_penalty[:score]
+  end
+
+  it "keeps serving an older pool after refresh fails without extending its expiry" do
+    store_inventory(
+      user.id,
+      {
+        candidates: [{ topic_id: related.id, score: 1.0, seed_id: seed.id }],
+        prepared_at: 8.days.ago.to_i,
+      },
+    )
+    state = PersonalizedFeed::UserState.find_by(user:)
+    expires_at = state.inventory_expires_at
+    TopicUser.create!(user:, topic: seed, total_msecs_viewed: 30_000, last_visited_at: Time.current)
+    PersonalizedFeed::Semantic::Neighbors.stubs(:call).raises(StandardError, "retrieval failed")
+
+    expect { PersonalizedFeed::Feed::Prepare.call(user) }.to raise_error(
+      StandardError,
+      "retrieval failed",
+    )
+
+    rows = described_class.call(user)
+    expect(rows.find { |row| row[:topic_id] == related.id }[:source]).to eq("semantic")
+    expect(state.reload.inventory_expires_at).to eq_time(expires_at)
   end
 
   it "keeps the displayed snapshot stable until the next visit after preparation" do

@@ -30,7 +30,7 @@ There is no SQL row per reading increment, impression, open, or feed visit.
 | State | Store | Limit | Expiry |
 | --- | --- | --- | --- |
 | Inferred profile | Postgres | 48 evidence topics per user | 30 days after preparation |
-| Prepared recommendations | Postgres | 300 candidates per user | 24-hour target + 6-hour grace |
+| Prepared recommendations | Postgres | 300 candidates per user | 14 days after preparation |
 | Coalesced reading activity | Redis | 64 pending topics and one bounded preparation batch | 24 hours |
 | Recent exposure history | Redis | 200 topics per user | 7 days |
 | Feed snapshots | Redis | 3 per user, each up to 300 compact rows | 30 minutes |
@@ -38,7 +38,12 @@ There is no SQL row per reading increment, impression, open, or feed visit.
 
 Ordinary feed visits refresh recommendations in the background when they are more than an hour
 old. The last usable pool serves immediately; publication does not change an open snapshot.
-Database cleanup retires expired pools independently of their longer-lived profiles.
+This lets weekly visitors receive retained recommendations while fresh ones are prepared.
+Current visibility, mutes, dismissals, and seed exclusions still apply at delivery. Failed
+refreshes leave the last usable pool available until its original expiry; visits alone do not
+extend retention. Database cleanup retires expired pools independently of their longer-lived
+profiles. Pools saved before the retention change keep their existing expiry until preparation
+succeeds again; expired or cleared pools are not restored.
 
 Reading collection requires a feed visit within the preceding 24 hours. Merely belonging to an
 allowed group does not start collection. Reading callbacks update a capped Redis buffer; they

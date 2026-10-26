@@ -22,7 +22,7 @@ space beside existing status badges.
 `personalized_feed_user_states` contains at most one record per user. Its bounded JSONB profile
 and candidate pool are prepared state, accompanied by scalar model, expiry, generation and
 activity-scan metadata. Database constraints cap the profile at 48 topics and the pool at 300
-candidates. Successful preparation retains the profile for 30 days and the pool for 30 hours.
+candidates. Successful preparation retains the profile for 30 days and the pool for 14 days.
 Expiry is checked when reading; hourly cleanup clears expired pools independently and removes
 fully expired records. Normal browsing does not extend the database record's lifetime or write
 an activity timestamp. Explicit feedback and opt-out remain in their existing database records.
@@ -92,9 +92,14 @@ feed request can retry after the same request floor. Stale, disabled, or inactiv
 The strongest contribution from each seed's ranked neighbors becomes candidate relevance.
 At most six explicit negative seeds add penalties. Neighbor caches are keyed by site, embedding
 model/strategy and topic revision, limited to 60 IDs and expire after an hour. The user's inventory
-is capped at 300 candidates. Its database expiry is 30 hours after preparation: a 24-hour
-retention target plus six hours of grace. A usable pool serves immediately while refresh runs in the background;
-feed requests never retrieve vectors. Missing or unavailable embeddings use Hot/recent fallback.
+is capped at 300 candidates. Its database expiry is 14 days after successful preparation, giving
+weekly visitors margin to return to personalized results. The one-hour refresh threshold is
+independent of retention: a usable pool serves immediately while refresh runs in the background;
+feed requests never retrieve vectors. Failed refreshes do not erase or extend the saved pool.
+Current eligibility checks apply to retained candidates and their seeds. Expired pools and pools
+from another embedding model are not reused; missing or unavailable embeddings use Hot/recent
+fallback. Existing pools keep their saved expiry until successful preparation replaces them;
+the retention change does not backfill or revive old pools.
 
 ## Ranking and pagination
 
