@@ -59,7 +59,8 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     )
     PersonalizedFeed::Semantic::Neighbors
       .stubs(:call)
-      .with do
+      .with do |candidate, options|
+        next false if options
         PersonalizedFeed::Activity::RecordReading.call(
           user_id: user.id,
           topic_id: topic.id,
@@ -68,6 +69,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
         true
       end
       .returns([])
+    PersonalizedFeed::Semantic::Neighbors.stubs(:call).with(topic, mode: :archive).returns([])
     described_class.call(user)
     expect(PersonalizedFeed::State.read(user.id, "pending")[topic.id.to_s.to_sym][:msecs]).to eq(
       20_000,
@@ -114,18 +116,21 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     expect(Discourse.redis.get(lock_key)).to eq("replacement")
   end
 
-  it "retains published candidates through the grace period and rejects expired or mismatched models" do
+  it "retains published candidates for two weeks and rejects expired or mismatched models" do
     PersonalizedFeed::State.activate(user)
     described_class.call(user)
     inventory = described_class.inventory(user.id)
     expect(inventory).to be_present
     expect(PersonalizedFeed::UserState.find_by(user_id: user.id).inventory_expires_at).to eq_time(
-      30.hours.from_now,
+      14.days.from_now,
     )
-    freeze_time(29.hours.from_now)
+    freeze_time(14.days.from_now - 1.hour)
+    Jobs::PersonalizedFeedCleanup.new.execute({})
     expect(described_class.inventory(user.id)).to eq(inventory)
     freeze_time(1.hour.from_now)
     expect(described_class.inventory(user.id)).to be_nil
+    Jobs::PersonalizedFeedCleanup.new.execute({})
+    expect(PersonalizedFeed::UserState.find_by(user:).inventory_expires_at).to be_nil
     store_inventory(
       user.id,
       inventory.merge(prepared_at: Time.current.to_i, model: "previous-model"),

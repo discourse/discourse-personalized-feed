@@ -13,6 +13,13 @@ module PersonalizedFeed
         eligible_personalized_visits
         personalized_first_page_topics
         first_page_topics
+        freshness_measured_visits
+        first_page_recent_topics
+        first_page_mid_age_topics
+        first_page_older_topics
+        first_page_archive_topics
+        preparations
+        archive_preparations
       ].freeze
 
       RECORD = DiscourseRedis::EvalHelper.new <<~LUA

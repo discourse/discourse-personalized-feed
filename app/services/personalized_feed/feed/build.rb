@@ -2,7 +2,7 @@
 module PersonalizedFeed
   module Feed
     class Build
-      VERSION = 3
+      VERSION = 4
       LIMIT = 300
       def self.call(user)
         inventory = PersonalizedFeed.opted_out?(user) ? nil : Prepare.inventory(user.id)
@@ -36,14 +36,19 @@ module PersonalizedFeed
             .limit(100)
             .pluck(:topic_id, :score)
             .to_h
-        fresh = TopicScope.eligible.order(bumped_at: :desc).limit(50).pluck(:id)
+        fresh =
+          TopicScope
+            .eligible
+            .order(Arel.sql("#{TopicActivity::SQL} DESC, topics.id DESC"))
+            .limit(50)
+            .pluck(:id)
         hidden = Feedback.where(user_id: user.id, dismissed: true).select(:topic_id)
         topics =
           TopicScope
             .eligible
             .where(id: (semantic.keys + hot.keys + fresh).uniq)
             .where.not(id: hidden)
-            .pluck(:id, :category_id, :bumped_at, :created_at, :highest_post_number)
+            .pluck(:id, :category_id, :last_posted_at, :created_at, :highest_post_number)
         reading =
           TopicUser
             .where(user_id: user.id, topic_id: topics.map(&:first))
@@ -52,12 +57,13 @@ module PersonalizedFeed
         exposures = State.read(user.id, "exposures", {})
         max_hot = [hot.values.max.to_f, 1.0].max
         rows =
-          topics.map do |topic_id, category_id, bumped_at, created_at, highest_post_number|
+          topics.map do |topic_id, category_id, last_posted_at, created_at, highest_post_number|
             candidate = semantic[topic_id]
-            age = [(Time.current - (bumped_at || created_at)) / 1.day, 0].max
+            age = TopicActivity.age_days(last_posted_at, created_at)
             score =
               0.65 * candidate&.dig(:score).to_f + 0.25 * hot.fetch(topic_id, 0).to_f / max_hot +
                 0.1 / (1 + age / 7.0)
+            score *= TopicActivity.multiplier(age)
             read = reading[topic_id]
             score *= 0.15 if read && read.to_i >= highest_post_number
             score *=
@@ -87,20 +93,24 @@ module PersonalizedFeed
               score:,
               source:,
               seed_id: candidate&.dig(:seed_id),
+              archive: age > 365,
             }
           end
         yield rows.filter_map { |row| row[:topic_id] if row[:source] == "semantic" } if block_given?
-        rows.sort_by! { |row| [-row[:score], -row[:topic_id]] }
+        rows.sort_by! { |row| [row[:archive] ? 1 : 0, -row[:score], -row[:topic_id]] }
         # Greedy category soft-diversity and an exploration slot every tenth item.
         # Exhaustion relaxes diversity rather than returning an empty list.
         result = []
         while rows.present? && result.length < LIMIT
+          archive = rows.first[:archive]
           recent_categories = result.last(4).map { |r| r[:category_id] }
           index =
             if result.length % 10 == 9
-              rows.index { |r| r[:source] != "semantic" }
+              rows.index { |r| r[:archive] == archive && r[:source] != "semantic" }
             else
-              rows.index { |r| recent_categories.count(r[:category_id]) < 2 }
+              rows.index do |r|
+                r[:archive] == archive && recent_categories.count(r[:category_id]) < 2
+              end
             end
           result << rows.delete_at(index || 0)
         end

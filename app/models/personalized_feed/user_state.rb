@@ -4,7 +4,7 @@ module PersonalizedFeed
     self.table_name = "personalized_feed_user_states"
 
     PROFILE_TTL = 30.days
-    INVENTORY_TTL = 30.hours
+    INVENTORY_TTL = 14.days
     belongs_to :user
 
     # Callers must hold the user's row lock through the subsequent save.

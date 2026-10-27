@@ -22,7 +22,7 @@ space beside existing status badges.
 `personalized_feed_user_states` contains at most one record per user. Its bounded JSONB profile
 and candidate pool are prepared state, accompanied by scalar model, expiry, generation and
 activity-scan metadata. Database constraints cap the profile at 48 topics and the pool at 300
-candidates. Successful preparation retains the profile for 30 days and the pool for 30 hours.
+candidates. Successful preparation retains the profile for 30 days and the pool for 14 days.
 Expiry is checked when reading; hourly cleanup clears expired pools independently and removes
 fully expired records. Normal browsing does not extend the database record's lifetime or write
 an activity timestamp. Explicit feedback and opt-out remain in their existing database records.
@@ -89,19 +89,65 @@ contention leaves the fallback usable; a later feed request retries rather than 
 unbounded chain of delayed jobs. Failures have no automatic Sidekiq retry chain; a later
 feed request can retry after the same request floor. Stale, disabled, or inactive jobs do no semantic work.
 
+For each of up to 12 seeds, retrieval searches three disjoint last-post age bands: 0–30,
+31–180, and 181–365 days. Default budgets are 30, 20, and 10 matches. A site-namespaced hourly
+cache counts eligible public topics at 7/30/90/180/365 days and in total. Sparse bands donate
+unused capacity to other bands, with at least one probe per band so a stale count cannot
+completely hide newly active topics. The total stays at most 60; volume never shortens a band.
+Exclusion settings are part of both population and neighbor cache keys. A population-query
+timeout uses the default budgets and caches its unavailable status for five minutes.
+
+Retrieval reads the seed's stored embedding and passes it to the existing vector-search API;
+it generates no new embedding or inference request. Missing seed embeddings yield no results.
+Results from all three bands are merged by their actual distance under the same model and
+seed vector, with topic ID as a deterministic tie-break. Only then is neighbor rank converted
+to a seed-weighted contribution. A first-ranked result in a sparse band does not automatically
+receive the same contribution as the best match in a busy band.
+
+When fewer than 30 positive candidates survive the reader's eligibility checks, preparation
+makes one additional archive search per seed, over topics whose last post is older than 365
+days. Archive ranking is separate because archive topics never compete with younger topics
+for placement. At most six negative seeds use one all-age search each to apply penalties.
+The maximum is 54 vector queries per preparation (36 age-band, 12 archive, 6 negative), each
+under the two-second statement timeout and existing worker-lease fencing. Cache hits avoid
+those queries. These bounds do not establish large-site throughput or recommendation quality.
+
 The strongest contribution from each seed's ranked neighbors becomes candidate relevance.
-At most six explicit negative seeds add penalties. Neighbor caches are keyed by site, embedding
-model/strategy and topic revision, limited to 60 IDs and expire after an hour. The user's inventory
-is capped at 300 candidates. Its database expiry is 30 hours after preparation: a 24-hour
-retention target plus six hours of grace. A usable pool serves immediately while refresh runs in the background;
-feed requests never retrieve vectors. Missing or unavailable embeddings use Hot/recent fallback.
+Neighbor caches are keyed by site, embedding model/strategy, exclusions, retrieval mode,
+budgets and topic revision, limited to 60 IDs and expire after an hour. Preparation applies
+the reader's current visibility/mutes/dismissals before truncating the saved pool, prioritizes
+within-year candidates, and uses age-adjusted relevance within that group. The user's inventory
+is capped at 300 candidates. Its database expiry is 14 days after successful preparation, giving
+weekly visitors margin to return to personalized results. The one-hour refresh threshold is
+independent of retention: a usable pool serves immediately while refresh runs in the background;
+feed requests never retrieve vectors. Failed refreshes do not erase or extend the saved pool.
+Current eligibility checks apply to retained candidates and their seeds. Expired pools and pools
+from another embedding model are not reused; missing or unavailable embeddings use Hot/recent
+fallback. Existing pools keep their saved expiry until successful preparation replaces them;
+the retention change does not backfill or revive old pools.
 
 ## Ranking and pagination
 
-The request combines prepared candidates, 100 Hot topics and 50 recently bumped topics. Only
+The request combines prepared candidates, 100 Hot topics and 50 topics with the newest last-post
+timestamps. Only
 lightweight columns are loaded for ranking. Read-state, bounded repeated-exposure penalties,
 explicit affinity, freshness and soft diversity affect ordering. Every tenth slot prefers an
 available nonsemantic candidate. These are starting heuristics, not calibrated probabilities.
+
+Age is measured from `last_posted_at`, falling back to `created_at`, never `bumped_at`. A
+concurrently built partial index on that expression and topic ID supports recent retrieval
+without a full topic-table sort; it covers visible, undeleted regular topics. The
+entire relevance/Hot/freshness score is multiplied by `0.5 ** (max(age_days - 30, 0) / 90)`.
+The first month has no multiplicative age penalty; the existing small additive freshness bonus
+still favors newer activity. This changes no read-state policy. Topics older than a year sort
+after all younger topics, including during diversity and exploration selection.
+
+Delivery checks eligibility across the whole snapshot before selecting a page. If at least
+one page of within-year topics is eligible, archive topics are excluded from all pages.
+Otherwise they can backfill after younger topics. Counting the full snapshot prevents page
+two from unlocking old topics simply because page one consumed the younger rows. Retained
+inventories receive the new age ranking on their next build; snapshots from the previous
+ranking version require a fresh visit. Current permission changes are still checked on delivery.
 
 Each fresh visit creates one of at most three user-scoped snapshots. A snapshot contains up to
 300 compact topic/source rows, up to 300 positive input candidate IDs for diagnostics, a revision,
@@ -135,6 +181,13 @@ and delivered first-page topics with positive personalized contribution out of a
 topics. Delivery visibility, mutes, and dismissals apply before counting. Semantic/Hot overlaps
 count as personalized contribution. Pagination cannot add to these counters, and their visit
 denominator starts alongside measurement rather than reusing older snapshot counts. Aggregate keys expire after 30 days.
+
+Fresh first pages also record four disjoint last-post age counts (0–30, 31–180, 181–365,
+and over 365 days) and a separate freshness-measured visit count. Successful preparations
+record total preparations and whether an archive search was attempted; this is not a count
+of archive delivery or proof the search found matches. The new counters use the same durable
+checkpoint mechanism and start at rollout. The admin JSON includes the last cached site
+activity distribution (or its timeout status), without triggering a population scan on request.
 
 Every 15 minutes, a scheduled job checkpoints counters into `personalized_feed_daily_metrics`,
 one row per UTC day retained for 90 days. Each Redis counter hash has a generation. A flush locks

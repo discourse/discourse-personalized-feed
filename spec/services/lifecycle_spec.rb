@@ -20,7 +20,10 @@ RSpec.describe PersonalizedFeed do
 
   it "applies negative feedback to neighbors" do
     PersonalizedFeed::Feedback.create!(user:, topic:, affinity: -1)
-    PersonalizedFeed::Semantic::Neighbors.stubs(:call).with(topic).returns([neighbor.id])
+    PersonalizedFeed::Semantic::Neighbors
+      .stubs(:call)
+      .with(topic, mode: :all)
+      .returns([neighbor.id])
     PersonalizedFeed::Feed::Prepare.call(user)
     candidates = PersonalizedFeed::Feed::Prepare.inventory(user.id)[:candidates]
     expect(candidates.find { |c| c[:topic_id] == neighbor.id }[:penalty]).to be > 0

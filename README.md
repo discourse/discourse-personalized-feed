@@ -21,6 +21,20 @@ On core versions with the plugin homepage registry, admins can select this topic
 homepage. The canonical feed URL remains available. Ineligible authenticated users fall back
 to Latest at `/`; anonymous visitors use core's homepage fallback.
 
+## Recommendation freshness
+
+Recommendations search three last-post age ranges: up to 30 days, 31–180 days, and
+181–365 days. Each range gets a bounded candidate budget; hourly public-topic counts
+redistribute unused capacity without shrinking the time windows on busy sites. Matches
+share a relevance ordering across ranges. The complete ranking score decays after a
+30-day grace period, with a 90-day half-life. Creation time is used when last-post time
+is missing; bump-only activity does not make an old discussion recent.
+
+Topics with no posts in over a year are backfill: they follow younger topics and are
+excluded from every page when the reader has enough eligible younger topics to fill
+the first page. Mutes, dismissals, and visibility are applied before that decision.
+Read-state handling is unchanged; never-read topics do not receive a separate boost.
+
 ## Storage and retention
 
 Postgres stores explicit feedback, a bounded prepared profile and recommendation pool per user,
@@ -30,7 +44,7 @@ There is no SQL row per reading increment, impression, open, or feed visit.
 | State | Store | Limit | Expiry |
 | --- | --- | --- | --- |
 | Inferred profile | Postgres | 48 evidence topics per user | 30 days after preparation |
-| Prepared recommendations | Postgres | 300 candidates per user | 24-hour target + 6-hour grace |
+| Prepared recommendations | Postgres | 300 candidates per user | 14 days after preparation |
 | Coalesced reading activity | Redis | 64 pending topics and one bounded preparation batch | 24 hours |
 | Recent exposure history | Redis | 200 topics per user | 7 days |
 | Feed snapshots | Redis | 3 per user, each up to 300 compact rows | 30 minutes |
@@ -38,7 +52,12 @@ There is no SQL row per reading increment, impression, open, or feed visit.
 
 Ordinary feed visits refresh recommendations in the background when they are more than an hour
 old. The last usable pool serves immediately; publication does not change an open snapshot.
-Database cleanup retires expired pools independently of their longer-lived profiles.
+This lets weekly visitors receive retained recommendations while fresh ones are prepared.
+Current visibility, mutes, dismissals, and seed exclusions still apply at delivery. Failed
+refreshes leave the last usable pool available until its original expiry; visits alone do not
+extend retention. Database cleanup retires expired pools independently of their longer-lived
+profiles. Pools saved before the retention change keep their existing expiry until preparation
+succeeds again; expired or cleared pools are not restored.
 
 Reading collection requires a feed visit within the preceding 24 hours. Merely belonging to an
 allowed group does not start collection. Reading callbacks update a capped Redis buffer; they
@@ -59,6 +78,9 @@ Use [daily metrics](docs/data-explorer-metrics.sql) and
 [prepared inventory](docs/data-explorer-inventory.sql), alongside
 [saved feedback](docs/data-explorer-feedback.sql), in Data Explorer. Prepared pools describe
 available recommendations; the daily delivery counters describe what was actually served.
+The daily query also reports first-page age bands and successful preparations that searched
+the archive. These counters start at rollout, without historical reconstruction. Use the
+[topic activity query](docs/data-explorer-topic-freshness.sql) to inspect the site's supply.
 
 ## Scope and privacy
 
