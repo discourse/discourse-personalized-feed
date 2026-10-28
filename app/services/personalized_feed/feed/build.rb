@@ -2,8 +2,10 @@
 module PersonalizedFeed
   module Feed
     class Build
-      VERSION = 4
+      VERSION = 5
       LIMIT = 300
+      HOT_LIMIT = 100
+      FRESH_LIMIT = 50
       def self.call(user)
         inventory = PersonalizedFeed.opted_out?(user) ? nil : Prepare.inventory(user.id)
         if !PersonalizedFeed.opted_out?(user) && Prepare.refresh_needed?(user.id, inventory)
@@ -33,20 +35,23 @@ module PersonalizedFeed
           TopicHotScore
             .where(topic_id: TopicScope.eligible_ids)
             .order(score: :desc)
-            .limit(100)
+            .limit(HOT_LIMIT)
             .pluck(:topic_id, :score)
             .to_h
         fresh =
           TopicScope
             .eligible
             .order(Arel.sql("#{TopicActivity::SQL} DESC, topics.id DESC"))
-            .limit(50)
+            .limit(FRESH_LIMIT)
             .pluck(:id)
         hidden = Feedback.where(user_id: user.id, dismissed: true).select(:topic_id)
+        # Penalty-only candidates stay in `semantic` so their penalty applies when
+        # a topic qualifies through hot or fresh, but they never add to the pool.
+        recommended = semantic.filter_map { |id, candidate| id if candidate[:score].to_f.positive? }
         topics =
           TopicScope
             .eligible
-            .where(id: (semantic.keys + hot.keys + fresh).uniq)
+            .where(id: (recommended + hot.keys + fresh).uniq)
             .where.not(id: hidden)
             .pluck(:id, :category_id, :last_posted_at, :created_at, :highest_post_number)
         reading =

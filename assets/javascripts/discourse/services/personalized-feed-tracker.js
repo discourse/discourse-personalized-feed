@@ -1,9 +1,12 @@
 import { tracked } from "@glimmer/tracking";
 import Service, { service } from "@ember/service";
 import { ajax } from "discourse/lib/ajax";
+import { isTesting } from "discourse/lib/environment";
+import getURL from "discourse/lib/get-url";
 
 export default class PersonalizedFeedTracker extends Service {
   @service router;
+  @service session;
 
   @tracked lastDismissed;
   queue = [];
@@ -29,10 +32,24 @@ export default class PersonalizedFeedTracker extends Service {
     }
   }
 
-  flush() {
+  flush(useBeacon = false) {
     clearTimeout(this.flushTimer);
     this.flushTimer = null;
     if (!this.queue.length) {
+      return;
+    }
+    // XHRs are cancelled when the page is discarded; beacons survive it.
+    if (useBeacon && !isTesting() && navigator.sendBeacon) {
+      while (this.queue.length) {
+        const data = new FormData();
+        data.append("authenticity_token", this.session.csrfToken);
+        this.queue.splice(0, 50).forEach((event) => {
+          data.append("events[][topic_id]", event.topic_id);
+          data.append("events[][snapshot]", event.snapshot);
+          data.append("events[][kind]", event.kind);
+        });
+        navigator.sendBeacon(getURL("/personalized-feed/events"), data);
+      }
       return;
     }
     const events = this.queue.splice(0, 50);
@@ -65,7 +82,7 @@ export default class PersonalizedFeedTracker extends Service {
     const visibilityChanged = () => {
       schedule();
       if (document.visibilityState === "hidden") {
-        this.flush();
+        this.flush(true);
       }
     };
     const observer = new IntersectionObserver(

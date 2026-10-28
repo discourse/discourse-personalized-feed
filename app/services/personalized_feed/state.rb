@@ -75,6 +75,8 @@ module PersonalizedFeed
       redis.call('hset', KEYS[1], 'enabled', ARGV[2], 'active_until', ARGV[3])
       redis.call('expire', KEYS[1], ARGV[4])
     LUA
+    # Opt-out ('0') also clears exposure history, honoring the promise that
+    # collected activity is wiped; other invalidations keep repetition dampening.
     INVALIDATE = DiscourseRedis::EvalHelper.new <<~LUA
       redis.call('hset', KEYS[1], 'revision', ARGV[1])
       redis.call('hdel', KEYS[1], 'queued_until')
@@ -83,6 +85,7 @@ module PersonalizedFeed
         redis.call('del', KEYS[3], KEYS[4])
         redis.call('hset', KEYS[1], 'enabled', ARGV[2])
       end
+      if ARGV[2] == '0' then redis.call('del', KEYS[5]) end
       redis.call('expire', KEYS[1], ARGV[3])
     LUA
     CAPTURE = DiscourseRedis::EvalHelper.new <<~LUA
@@ -155,7 +158,7 @@ module PersonalizedFeed
           INVALIDATE,
           [
             key(user_id),
-            *%w[snapshots pending batch].map { |field| transient_key(user_id, field) },
+            *%w[snapshots pending batch exposures].map { |field| transient_key(user_id, field) },
           ],
           [SecureRandom.hex(16), enabled, TTL.to_i],
         )

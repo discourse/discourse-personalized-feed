@@ -306,10 +306,17 @@ RSpec.describe "Activity-based personalized topic list" do
       msecs: 30_000,
     )
     token = PersonalizedFeed::Feed::Snapshot.fetch(user)[:token]
+    PersonalizedFeed::Feed::Snapshot.issue(user.id, token, [topic.id])
+    PersonalizedFeed::Feed::Snapshot.events(
+      user.id,
+      [{ topic_id: topic.id, snapshot: token, kind: "exposed" }],
+    )
+    expect(PersonalizedFeed::State.read(user.id, "exposures", {})).to be_present
     Discourse.redis.set("pf:v4:user:#{user.id}", "legacy evidence")
     put "/personalized-feed/opt-out.json", params: { disabled: true }
     expect(response.status).to eq(200)
     expect(PersonalizedFeed::State.read(user.id, "pending", {})).to be_empty
+    expect(PersonalizedFeed::State.read(user.id, "exposures", {})).to be_empty
     expect(Discourse.redis.exists?("pf:v4:user:#{user.id}")).to eq(false)
     get "/personalized.json", params: { snapshot: token }
     expect(response.status).to eq(404)
