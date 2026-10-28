@@ -139,6 +139,43 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     expect(without_seed[:score]).to be < without_penalty[:score]
   end
 
+  it "never adds penalty-only candidates to the pool" do
+    negative = Fabricate(:topic_with_op)
+    store_inventory(
+      user.id,
+      {
+        candidates: [
+          { topic_id: related.id, score: 0.0, penalty: 0.7, penalty_seed_id: negative.id },
+        ],
+        model: PersonalizedFeed::Semantic::Neighbors.model_key,
+        prepared_at: Time.current.to_i,
+      },
+    )
+
+    rows = nil
+    stub_const(described_class, :FRESH_LIMIT, 1) { rows = described_class.call(user) }
+
+    expect(rows.map { |row| row[:topic_id] }).not_to include(related.id)
+  end
+
+  it "still penalizes a candidate that qualifies through the fresh pool" do
+    negative = Fabricate(:topic_with_op)
+    inventory = {
+      candidates: [
+        { topic_id: related.id, score: 0.0, penalty: 0.7, penalty_seed_id: negative.id },
+      ],
+      model: PersonalizedFeed::Semantic::Neighbors.model_key,
+      prepared_at: Time.current.to_i,
+    }
+    store_inventory(user.id, inventory)
+    penalized = described_class.call(user).find { |row| row[:topic_id] == related.id }
+    expect(penalized[:source]).to eq("fresh")
+    store_inventory(user.id, inventory.merge(candidates: []))
+    unpenalized = described_class.call(user).find { |row| row[:topic_id] == related.id }
+
+    expect(penalized[:score]).to be < unpenalized[:score]
+  end
+
   it "keeps serving an older pool after refresh fails without extending its expiry" do
     store_inventory(
       user.id,
