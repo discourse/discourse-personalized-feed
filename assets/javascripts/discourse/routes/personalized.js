@@ -16,4 +16,14 @@ export default class PersonalizedRoute extends DiscourseRoute {
   model() {
     return this.store.findFiltered("topicList", { filter: "personalized" });
   }
+
+  setupController(controller) {
+    super.setupController(...arguments);
+    controller.startPreparation();
+  }
+
+  deactivate() {
+    super.deactivate(...arguments);
+    this.controller.stopPreparation({ reset: true });
+  }
 }

@@ -68,10 +68,24 @@ module PersonalizedFeed
           eligible_personalized_visits:
             candidate_ids.any? { |topic_id| eligible_ids.include?(topic_id) } ? 1 : 0,
           personalized_first_page_topics:
-            selected.count { |row| row[:source] == "semantic" && topics.key?(row[:topic_id]) },
+            selected.count do |row|
+              Feed::Metrics::METHODS.include?(row[:source]) && topics.key?(row[:topic_id])
+            end,
           first_page_topics: page.length,
           freshness_measured_visits: 1,
           **age_counts,
+          **Feed::Metrics.method_counts(
+            snapshot[:method],
+            visits: 1,
+            eligible_visits:
+              candidate_ids.any? { |topic_id| eligible_ids.include?(topic_id) } ? 1 : 0,
+            empty_visits: page.empty? ? 1 : 0,
+            first_page_topics: page.length,
+            personalized_topics:
+              selected.count do |row|
+                Feed::Metrics::METHODS.include?(row[:source]) && topics.key?(row[:topic_id])
+              end,
+          ),
         )
       end
       list

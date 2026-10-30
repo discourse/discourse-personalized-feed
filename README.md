@@ -1,21 +1,29 @@
 # Discourse personalized feed
 
-A native **For you** topic list powered by this community's activity and existing Discourse AI
-embeddings. No named interest catalog, cross-site activity, per-site training, or remote
-inference in a feed request. Experimental and staff-gated; ranking quality is not yet validated
-on a real community.
+A native **For you** topic list using this community's reading activity and either shared
+likes or existing Discourse AI topic embeddings. No cross-site activity, per-site model
+training, or inference in a feed request. Ranking quality remains experimental.
 
 ## Setup
 
 1. Install and migrate; enable `personalized_feed_enabled`.
-2. Access defaults to staff. Widen `personalized_feed_allowed_groups` deliberately.
-3. Configure Discourse AI topic embeddings for semantic recommendations. Without them,
-   Hot/recent discussions remain available.
-4. Open `/personalized` or **For you**. A cold visit uses the fallback while a background job
-   prepares recommendations from existing activity. A later ordinary visit/refresh uses them;
-   there is no live refresh, polling, or "recommendations ready" prompt.
-5. Rows offer more/less like this and dismissal with Undo. **Tune your feed** supports evidence
-   exclusion/restoration and personalization opt-out.
+2. Access defaults to staff. Set `personalized_feed_allowed_groups` for feed access.
+3. Set `personalized_feed_collaborative_groups` to the subset using shared likes. It defaults
+   to empty and does not grant feed access. Other eligible users use Discourse AI embeddings.
+4. Open `/personalized` or **For you**. Existing reading, likes and replies can seed either
+   method; collaborative users need not click Like themselves or configure embeddings.
+5. Rows offer more/less like this and dismissal with Undo. **Tune your feed** supports
+   evidence exclusion/restoration and opt-out.
+
+Hot supplies neither candidates nor a ranking boost. Recent-topic exploration can fill every
+tenth position while personalized candidates remain; it never pads an otherwise empty feed.
+Empty first visits distinguish preparation, missing history, no matches, unavailable embeddings,
+and failure. Pending empty lists poll for up to 30 seconds and refresh once when ready; populated
+lists and pagination stay stable. Retry and Latest navigation provide an exit from a delayed or
+failed preparation. Opted-out users see an explicit state and can navigate to Latest.
+
+Changing recommendation groups invalidates reuse of the previous method's pool and pagination
+snapshots. Collaborative retrieval never silently falls back to embeddings.
 
 On core versions with the plugin homepage registry, admins can select this topic list as the
 homepage. The canonical feed URL remains available. Ineligible authenticated users fall back
@@ -59,14 +67,29 @@ extend retention. Database cleanup retires expired pools independently of their 
 profiles. Pools saved before the retention change keep their existing expiry until preparation
 succeeds again; expired or cleared pools are not restored.
 
-Reading collection requires a feed visit within the preceding 24 hours. Merely belonging to an
-allowed group does not start collection. Reading callbacks update a capped Redis buffer; they
+Reading collection requires activation by a feed visit or dispatched preparation within the
+preceding 24 hours. Merely belonging to an allowed group does not start collection. Reading callbacks update a capped Redis buffer; they
 perform no plugin SQL write and enqueue no job. Existing core read tracking remains unchanged.
 
-Preparation is driven by feed use/explicit feedback, coalesced, and separated by at least five
-minutes. Worker leases prevent concurrent preparation for one user and limit an instance to two
-preparations. Vector queries have a two-second statement timeout. Busy/failed preparation does
-not block serving the fallback.
+Normal authenticated site activity offers eligible, non-opted-out users for preparation. A
+site-wide pending set holds at most 500 IDs for an hour; an hourly cooldown index holds at most
+2,000 IDs. Each minute the dispatcher examines at most ten IDs and queues at most one low-priority
+warm job, with only one outstanding warm lease. It skips users with usable current pools or an
+unavailable provider. Actual feed requests use the default queue and can promote queued warm work.
+No snapshots or exposure records are created by warming.
+
+Preparation normally has a five-minute floor and refreshes after one hour. Model/cohort changes
+bypass the old model's floor. An explicit, rate-limited retry can bypass request throttling when
+no live request remains, while retaining the five-minute floor after a successful preparation.
+Worker leases allow two preparations per site, reserving one slot for feed demand.
+Capacity contention retries at 15, 30 and 60 seconds, then records failure; other errors stop the job.
+Individual retrieval queries have a two-second timeout. These limits bound speculative work, not
+production latency or total database cost.
+
+Collaborative retrieval uses up to 1,000 recent seed-post likes, 200 distinct co-likers and 200 recent
+likes per co-liker over 180 days. It deduplicates each user's topic likes, requires two independent
+supporters, and discounts broad likers and popular topics. Shared per-topic results expire after an
+hour and visibility is rechecked. The existing topic like count is a popularity approximation.
 
 Visits, served rows, exposures, and opens increment Redis counters. A scheduled job checkpoints
 their totals into Postgres without resetting the live counters. Repeated flushes do not count
@@ -78,18 +101,20 @@ Use [daily metrics](docs/data-explorer-metrics.sql) and
 [prepared inventory](docs/data-explorer-inventory.sql), alongside
 [saved feedback](docs/data-explorer-feedback.sql), in Data Explorer. Prepared pools describe
 available recommendations; the daily delivery counters describe what was actually served.
-The daily query also reports first-page age bands and successful preparations that searched
+The [method comparison query](docs/data-explorer-methods.sql) separates visits, coverage, empty
+visits, first-page contribution, exposures, opens and preparation by method. Group assignment is
+not randomized and these totals do not prove causal lift. The daily query also reports first-page age bands and successful preparations that searched
 the archive. These counters start at rollout, without historical reconstruction. Use the
 [topic activity query](docs/data-explorer-topic-freshness.sql) to inspect the site's supply.
 
 ## Scope and privacy
 
 - Public categories only, with current visibility, mutes, exclusions and dismissal checked at
-  delivery. Buffered IDs are filtered before becoming profile evidence or semantic seeds.
+  delivery. Buffered IDs are filtered before becoming profile evidence or recommendation seeds.
 - Opt-out clears buffered activity and inferred profile, invalidates prepared results and
   snapshots, and prevents in-flight work from republishing them. Explicit feedback persists.
 - Core Discourse reading history is unchanged. Re-enabling can bootstrap from it again.
-- Exposure state and aggregate diagnostics still operate for the non-personalized feed.
+- Aggregate empty-visit diagnostics still operate when personalization is disabled; method comparison excludes opted-out visits.
 - Redis loss can discard unprocessed reading, exposure state and snapshots; saved profiles and
   recommendation pools survive. Expired/evicted snapshots require a fresh feed visit.
 - Existing embedding generation/provider configuration remains Discourse AI's responsibility;
@@ -119,4 +144,5 @@ LOAD_PLUGINS=1 bundle exec rspec plugins/discourse-personalized-feed/spec
 LOAD_PLUGINS=1 bin/qunit --standalone --target discourse-personalized-feed
 # Optional, slower fixture-based cost probe (not a production benchmark):
 LOAD_PLUGINS=1 bundle exec rspec plugins/discourse-personalized-feed/benchmarks/feed_spec.rb
+LOAD_PLUGINS=1 bundle exec rspec plugins/discourse-personalized-feed/benchmarks/collaborative_spec.rb
 ```

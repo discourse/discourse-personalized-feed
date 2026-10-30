@@ -1,5 +1,5 @@
 -- Current prepared state, not historical visits or delivered recommendations.
--- Expiry checks do not verify the current embedding model or delivery-time
+-- Expiry checks do not verify the current retrieval model or group assignment or delivery-time
 -- visibility/mute/exclusion filters. Use daily metrics for actual delivery.
 SELECT
   COUNT(*) AS stored_user_records,

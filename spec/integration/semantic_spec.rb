@@ -94,7 +94,7 @@ RSpec.describe PersonalizedFeed::Semantic::Neighbors do
     freeze_time(6.minutes.from_now)
     PersonalizedFeed::Feed::Prepare.call(user)
 
-    expect(TopicQuery.new(user).list_personalized.topics.map(&:id)).to eq([seed.id, archive.id])
+    expect(TopicQuery.new(user).list_personalized.topics.map(&:id)).to eq([archive.id])
     expect(PersonalizedFeed::Feed::Metrics.summary).to include(
       preparations: 2,
       archive_preparations: 1,
