@@ -79,7 +79,7 @@ RSpec.describe PersonalizedFeed::Semantic::Neighbors do
 
     PersonalizedFeed::Feed::Prepare.call(user)
 
-    inventory = PersonalizedFeed::Feed::Prepare.inventory(user.id)
+    inventory = PersonalizedFeed::Feed::Prepare.inventory(user)
     expect(inventory[:candidates].map { |candidate| candidate[:topic_id] }).not_to include(
       archive.id,
     )

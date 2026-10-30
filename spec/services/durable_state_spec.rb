@@ -20,12 +20,12 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     )
     described_class.call(user)
     saved = PersonalizedFeed::UserState.find_by(user:)
-    inventory = described_class.inventory(user.id)
+    inventory = described_class.inventory(user)
 
     PersonalizedFeed::State.clear(user.id)
     PersonalizedFeed::State.activate(user)
 
-    expect(described_class.inventory(user.id)).to eq(inventory)
+    expect(described_class.inventory(user)).to eq(inventory)
     expect(PersonalizedFeed::UserState.find_by(user:).profile).to eq(saved.profile)
     expect { PersonalizedFeed::Feed::Snapshot.fetch(user) }.not_to change {
       saved.reload.updated_at

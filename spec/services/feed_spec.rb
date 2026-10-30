@@ -91,7 +91,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
       .returns([related.id])
     PersonalizedFeed::Feed::Prepare.call(user)
     expect(PersonalizedFeed::State.version(user.id)).not_to eq(old_revision)
-    expect(PersonalizedFeed::Feed::Prepare.inventory(user.id)).to be_nil
+    expect(PersonalizedFeed::Feed::Prepare.inventory(user)).to be_nil
     expect(described_class.call(user).none? { |r| r[:source] == "semantic" }).to eq(true)
   end
 
@@ -112,7 +112,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     state = PersonalizedFeed::UserState.find_by(user:)
     expect(state.prepared_at).to be_nil
     expect(state.candidates).to be_empty
-    expect(PersonalizedFeed::Feed::Prepare.inventory(user.id)).to be_nil
+    expect(PersonalizedFeed::Feed::Prepare.inventory(user)).to be_nil
   end
 
   it "serves a retained pool immediately and refreshes only after an hour" do

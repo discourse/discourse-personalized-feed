@@ -110,7 +110,7 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
       candidates, =
         probe(index.zero? ? "prepare_cold" : "prepare_warm") do
           PersonalizedFeed::Feed::Prepare.call(reader)
-          PersonalizedFeed::Feed::Prepare.inventory(reader.id).fetch(:candidates)
+          PersonalizedFeed::Feed::Prepare.inventory(reader).fetch(:candidates)
         end
       expect(candidates.length).to be_between(1, 300)
     end

@@ -6,8 +6,7 @@ module Jobs
       retried = false
       return unless PersonalizedFeed::Feed::Scheduler.current?(args)
       user = User.find_by(id: args[:user_id])
-      if user
-        return if args[:model] && args[:model] != PersonalizedFeed::Feed::Source.key(user)
+      if user && (!args[:model] || args[:model] == PersonalizedFeed::Feed::Source.key(user))
         result =
           PersonalizedFeed::Feed::Prepare.call(
             user,
@@ -21,6 +20,7 @@ module Jobs
           PersonalizedFeed::Feed::Scheduler.failed(args) unless retried
         end
       end
+      PersonalizedFeed::Feed::Scheduler.finish(args) unless retried
     rescue StandardError => error
       PersonalizedFeed::Feed::Scheduler.failed(args)
       Discourse.cache.write(

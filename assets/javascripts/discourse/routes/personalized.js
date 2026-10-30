@@ -7,7 +7,7 @@ export default class PersonalizedRoute extends DiscourseRoute {
 
   async afterModel(model) {
     // A failed status request must not hide an otherwise usable feed.
-    const preferences = await ajax("/personalized-feed/preferences.json").catch(
+    const preferences = await ajax("/personalized-feed/status.json").catch(
       () => null
     );
     model.set("personalizedFeedPreferences", preferences);

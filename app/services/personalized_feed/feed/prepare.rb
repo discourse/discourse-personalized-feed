@@ -21,13 +21,13 @@ module PersonalizedFeed
         end
       LUA
 
-      def self.inventory(user_id)
-        user = User.find_by(id: user_id)
+      def self.inventory(user, model: nil)
         unless user && PersonalizedFeed.enabled_for?(user) && !PersonalizedFeed.opted_out?(user)
           return
         end
-        value = UserState.find_by(user_id: user_id)&.inventory
-        value if value && value[:model] != "unavailable" && value[:model] == Source.key(user)
+        value = UserState.find_by(user_id: user.id)&.inventory
+        return unless value && value[:model] != "unavailable"
+        value if value[:model] == (model || Source.key(user))
       end
 
       def self.refresh_needed?(user_id, inventory)
@@ -35,8 +35,7 @@ module PersonalizedFeed
           UserState.where(user_id: user_id, preparation_needed: true).exists?
       end
 
-      def self.enqueue(user_id)
-        user = User.find_by(id: user_id)
+      def self.enqueue(user)
         Scheduler.request(user) if user
       end
 
@@ -56,8 +55,7 @@ module PersonalizedFeed
         model = source.model_key
         saved = UserState.find_by(user_id: user.id)
         return if saved&.generation != generation
-        if saved&.prepared_at && saved.model == Source.key(user) &&
-             saved.prepared_at + INTERVAL > Time.current
+        if saved&.prepared_at && saved.model == model && saved.prepared_at + INTERVAL > Time.current
           return
         end
         owner = SecureRandom.hex(16)
@@ -71,7 +69,7 @@ module PersonalizedFeed
               .map { |i| "pf:v5:prepare-slot:#{i}" }
               .find { |key| Discourse.redis.set(key, owner, nx: true, ex: LEASE) }
           return :busy unless slot
-          saved = claim(user.id, generation, revision, owner, lock_key, slot)
+          saved = claim(user.id, generation, revision, owner, lock_key, slot, model)
           return unless saved
           batch = State.capture(user.id, revision)
           return unless batch
@@ -203,7 +201,7 @@ module PersonalizedFeed
         end
       end
 
-      def self.claim(user_id, generation, revision, owner, lock_key, slot)
+      def self.claim(user_id, generation, revision, owner, lock_key, slot, model)
         User.transaction do
           fresh = User.lock.find_by(id: user_id)
           return unless PersonalizedFeed.enabled_for?(fresh) && !PersonalizedFeed.opted_out?(fresh)
@@ -213,7 +211,7 @@ module PersonalizedFeed
                    Discourse.redis.get(slot) == owner
             return
           end
-          if saved.prepared_at && saved.model == Source.key(fresh) &&
+          if saved.prepared_at && saved.model == model &&
                saved.prepared_at + INTERVAL > Time.current
             return
           end

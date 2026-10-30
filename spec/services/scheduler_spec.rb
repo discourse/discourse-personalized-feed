@@ -81,6 +81,26 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
       expect(PersonalizedFeed::State.read(user.id, "preparation_error")).to be_nil
     end
 
+    it "lets an explicit retry supersede a queued request whose job was lost" do
+      PersonalizedFeed::State.activate(user)
+      described_class.request(user)
+      Jobs::PersonalizedFeedPrepare.jobs.clear
+
+      described_class.request(user, explicit_retry: true)
+      expect(Jobs::PersonalizedFeedPrepare.jobs).to be_empty
+
+      freeze_time(31.seconds.from_now)
+      described_class.request(user)
+      expect(Jobs::PersonalizedFeedPrepare.jobs).to be_empty
+
+      described_class.request(user, explicit_retry: true)
+      expect(Jobs::PersonalizedFeedPrepare.jobs.size).to eq(1)
+      Jobs::PersonalizedFeedPrepare.new.execute(
+        Jobs::PersonalizedFeedPrepare.jobs.first["args"].first.symbolize_keys,
+      )
+      expect(PersonalizedFeed::UserState.find_by(user:)&.inventory).to be_present
+    end
+
     it "retries a first preparation invalidated before execution and keeps the successful preparation floor" do
       PersonalizedFeed::State.activate(user)
       described_class.request(user)

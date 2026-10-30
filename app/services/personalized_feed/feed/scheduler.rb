@@ -12,6 +12,10 @@ module PersonalizedFeed
       DISPATCH_LIMIT = 10
       QUEUE_TTL = 15.minutes
       RETRY_DELAYS = [15.seconds, 30.seconds, 1.minute].freeze
+      # An explicit retry may supersede a queued preparation that has had this
+      # long to run; a job lost to a worker restart would otherwise block
+      # retries until the queue TTL expires.
+      RETRY_GRACE = 30.seconds
 
       OFFER = DiscourseRedis::EvalHelper.new <<~LUA
         local now = tonumber(ARGV[2])
@@ -42,10 +46,11 @@ module PersonalizedFeed
         local same_model = redis.call('hget', KEYS[1], 'requested_model') == ARGV[4]
         local queued = tonumber(redis.call('hget', KEYS[1], 'queued_until') or '0') > now
         local promotion = queued and ARGV[6] == 'demand' and redis.call('hget', KEYS[1], 'queue_kind') == 'warm'
-        local explicit_retry = ARGV[7] == '1' and not queued
+        local requested_at = tonumber(redis.call('hget', KEYS[1], 'requested_at') or '0')
+        local explicit_retry = ARGV[7] == '1' and (not queued or requested_at + tonumber(ARGV[8]) <= now)
         if same_model and not promotion and not explicit_retry then
           if queued then return 0 end
-          if tonumber(redis.call('hget', KEYS[1], 'requested_at') or '0') + tonumber(ARGV[2]) > now then return 0 end
+          if requested_at + tonumber(ARGV[2]) > now then return 0 end
         end
         redis.call('hset', KEYS[1], 'queued_until', now + tonumber(ARGV[3]),
           'requested_at', now, 'requested_model', ARGV[4], 'queue_token', ARGV[5], 'queue_kind', ARGV[6])
@@ -93,7 +98,7 @@ module PersonalizedFeed
             user = User.find_by(id: user_id)
             next unless eligible?(user)
             next if Source.key(user) == "unavailable"
-            next unless Prepare.refresh_needed?(user.id, Prepare.inventory(user.id))
+            next unless Prepare.refresh_needed?(user.id, Prepare.inventory(user))
             State.activate(user)
             queued = enqueue(user, warm: true, warm_token: token)
             break if queued
@@ -128,6 +133,16 @@ module PersonalizedFeed
           ),
         )
         true
+      end
+
+      # Releases the queue after a job that could not reach preparation, so an
+      # early return cannot strand `queued_until` until the queue TTL expires.
+      def self.finish(args)
+        State.execute(
+          Prepare::FINISH_QUEUE,
+          [State.key(args[:user_id])],
+          [args[:revision], args[:queue_token].to_s],
+        )
       end
 
       def self.failed(args)
@@ -171,6 +186,7 @@ module PersonalizedFeed
                    token,
                    warm ? "warm" : "demand",
                    explicit_retry ? "1" : "0",
+                   RETRY_GRACE.to_i,
                  ],
                ) == 1
           return

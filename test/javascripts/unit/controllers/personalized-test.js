@@ -24,7 +24,7 @@ module("Unit | Controller | personalized", function (hooks) {
 
   test("leaving cancels a scheduled status request", async function (assert) {
     let requests = 0;
-    pretender.get("/personalized-feed/preferences.json", () => {
+    pretender.get("/personalized-feed/status.json", () => {
       requests++;
       return response({ preparation_status: "ready" });
     });
@@ -42,7 +42,7 @@ module("Unit | Controller | personalized", function (hooks) {
   test("ignores an in-flight response after leaving the route", async function (assert) {
     const originalPreferences =
       this.controller.model.personalizedFeedPreferences;
-    pretender.get("/personalized-feed/preferences.json", () => {
+    pretender.get("/personalized-feed/status.json", () => {
       this.controller.stopPreparation({ reset: true });
       return response({ preparation_status: "ready" });
     });
@@ -57,8 +57,23 @@ module("Unit | Controller | personalized", function (hooks) {
     assert.false(this.refresh.called);
   });
 
+  test("a refresh during a retry re-enables the retry button", async function (assert) {
+    pretender.post("/personalized-feed/prepare.json", () => {
+      this.controller.startPreparation();
+      return response({});
+    });
+    pretender.get("/personalized-feed/status.json", () =>
+      response({ preparation_status: "ready" })
+    );
+
+    this.controller.retryPreparation();
+    await settled();
+
+    assert.false(this.controller.retryingPreparation);
+  });
+
   test("does not replace topics delivered while a status request is in flight", async function (assert) {
-    pretender.get("/personalized-feed/preferences.json", () => {
+    pretender.get("/personalized-feed/status.json", () => {
       this.controller.model.set("topics", [{ id: 42 }]);
       return response({ preparation_status: "ready" });
     });

@@ -74,6 +74,7 @@ export default class PersonalizedController extends Controller {
     this.stopPreparation();
     this.preparationDelayed = false;
     this.preparationFailed = false;
+    this.retryingPreparation = false;
     this.#pollAttempts = 0;
     if (
       this.model?.personalizedFeedPreferences?.preparation_status === "pending"
@@ -107,7 +108,7 @@ export default class PersonalizedController extends Controller {
       if (generation !== this.#generation) {
         return;
       }
-      const preferences = await ajax("/personalized-feed/preferences.json");
+      const preferences = await ajax("/personalized-feed/status.json");
       if (generation !== this.#generation) {
         return;
       }
@@ -190,7 +191,7 @@ export default class PersonalizedController extends Controller {
     }
     this.#pollAttempts++;
     try {
-      const preferences = await ajax("/personalized-feed/preferences.json");
+      const preferences = await ajax("/personalized-feed/status.json");
       if (generation !== this.#generation || this.hasTopics) {
         return;
       }

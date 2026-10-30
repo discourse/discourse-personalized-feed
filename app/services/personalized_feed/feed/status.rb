@@ -4,11 +4,12 @@ module PersonalizedFeed
   module Feed
     class Status
       def self.call(user)
-        inventory = Prepare.inventory(user.id)
+        model = Source.key(user)
+        inventory = Prepare.inventory(user, model:)
         status =
           if PersonalizedFeed.opted_out?(user)
             "disabled"
-          elsif Source.key(user) == "unavailable"
+          elsif model == "unavailable"
             "unavailable"
           elsif inventory
             candidates = Build.candidates(user, inventory)
@@ -23,7 +24,7 @@ module PersonalizedFeed
             end
           else
             failure = State.read(user.id, "preparation_error", {})
-            if failure[:revision] == State.version(user.id) && failure[:method] == Source.key(user)
+            if failure[:revision] == State.version(user.id) && failure[:method] == model
               "failed"
             else
               "pending"

@@ -84,6 +84,7 @@ RSpec.describe Jobs::PersonalizedFeedPrepare do
 
       described_class.new.execute(args)
       expect(PersonalizedFeed::UserState.find_by(user:)&.inventory).to be_nil
+      expect(Discourse.redis.hget(PersonalizedFeed::State.key(user.id), "queued_until")).to be_nil
 
       PersonalizedFeed::Feed::Scheduler.request(user)
       expect(described_class.jobs.size).to eq(2)

@@ -100,6 +100,8 @@ RSpec.describe PersonalizedFeed::PreferencesController do
 
       get "/personalized-feed/preferences.json"
       expect(response.status).to eq(404)
+      get "/personalized-feed/status.json"
+      expect(response.status).to eq(404)
       get "/personalized.json"
       expect(response.status).to eq(404)
       post "/personalized-feed/prepare.json"
@@ -188,7 +190,7 @@ RSpec.describe PersonalizedFeed::PreferencesController do
       expect { post "/personalized-feed/prepare.json" }.to change {
         Jobs::PersonalizedFeedPrepare.jobs.size
       }.by(1)
-      expect(response.status).to eq(200)
+      expect(response.status).to eq(204)
       expect { post "/personalized-feed/prepare.json" }.not_to change {
         Jobs::PersonalizedFeedPrepare.jobs.size
       }
@@ -197,7 +199,29 @@ RSpec.describe PersonalizedFeed::PreferencesController do
       expect { post "/personalized-feed/prepare.json" }.not_to change {
         Jobs::PersonalizedFeedPrepare.jobs.size
       }
+      expect(response.status).to eq(204)
+    end
+  end
+
+  describe "#status" do
+    it "requires login" do
+      get "/personalized-feed/status.json"
+      expect(response.status).to eq(403)
+    end
+
+    it "reports preparation state without loading interest evidence" do
+      sign_in(user)
+      PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
+
+      get "/personalized-feed/status.json"
+
       expect(response.status).to eq(200)
+      expect(response.parsed_body).to eq(
+        "recommendation_method" => "semantic",
+        "preparation_status" => "pending",
+        "prepared_at" => nil,
+        "personalization_disabled" => false,
+      )
     end
   end
 end
