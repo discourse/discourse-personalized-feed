@@ -4,23 +4,40 @@ module PersonalizedFeed
     class Metrics
       TTL = 30.days
       RETENTION = 90.days
-      COUNTERS = %i[
-        sessions
-        served
+      METHODS = %w[semantic collaborative].freeze
+      METHOD_COUNTERS = %i[
+        visits
+        eligible_visits
+        empty_visits
+        first_page_topics
+        personalized_topics
         exposed
         opened
-        measured_visits
-        eligible_personalized_visits
-        personalized_first_page_topics
-        first_page_topics
-        freshness_measured_visits
-        first_page_recent_topics
-        first_page_mid_age_topics
-        first_page_older_topics
-        first_page_archive_topics
         preparations
-        archive_preparations
       ].freeze
+      COUNTERS =
+        (
+          %i[
+            sessions
+            served
+            exposed
+            opened
+            measured_visits
+            eligible_personalized_visits
+            personalized_first_page_topics
+            first_page_topics
+            freshness_measured_visits
+            first_page_recent_topics
+            first_page_mid_age_topics
+            first_page_older_topics
+            first_page_archive_topics
+            preparations
+            archive_preparations
+          ] +
+            METHODS.flat_map do |method|
+              METHOD_COUNTERS.map { |counter| "#{method}_#{counter}".to_sym }
+            end
+        ).freeze
 
       RECORD = DiscourseRedis::EvalHelper.new <<~LUA
         if redis.call('exists', KEYS[1]) == 0 then
@@ -37,6 +54,13 @@ module PersonalizedFeed
           redis.call('expire', KEYS[2], ARGV[2])
         end
       LUA
+
+      def self.method_counts(method, counts)
+        return {} if METHODS.exclude?(method)
+        counts
+          .slice(*METHOD_COUNTERS)
+          .to_h { |counter, value| ["#{method}_#{counter}".to_sym, value] }
+      end
 
       def self.record(user_id, counts)
         counts = counts.slice(*COUNTERS).transform_values(&:to_i).select { |_, count| count > 0 }
@@ -76,6 +100,14 @@ module PersonalizedFeed
         totals[:users] = Discourse.redis.pfcount(
           *days.map { |day| Discourse.redis.namespace_key("pf:v4:visitors:#{day.iso8601}") },
         )
+        totals[:by_method] = METHODS.to_h do |method|
+          [
+            method,
+            METHOD_COUNTERS.to_h do |counter|
+              [counter, totals.fetch("#{method}_#{counter}".to_sym)]
+            end,
+          ]
+        end
         totals
       end
 

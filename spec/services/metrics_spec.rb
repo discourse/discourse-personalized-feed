@@ -96,6 +96,38 @@ RSpec.describe PersonalizedFeed::Feed::Metrics do
   end
 
   describe ".summary" do
+    it "retains method coverage and empty visits independently after Redis loss" do
+      described_class.record(
+        1,
+        described_class.method_counts(
+          "semantic",
+          visits: 3,
+          eligible_visits: 2,
+          empty_visits: 1,
+          personalized_topics: 8,
+        ),
+      )
+      described_class.record(
+        1,
+        described_class.method_counts(
+          "collaborative",
+          visits: 4,
+          eligible_visits: 1,
+          empty_visits: 3,
+          personalized_topics: 5,
+        ),
+      )
+      described_class.flush!
+      Discourse.redis.del("pf:v4:metrics:#{Time.current.utc.to_date.iso8601}")
+
+      expect(described_class.summary[:by_method]).to include(
+        "semantic" =>
+          include(visits: 3, eligible_visits: 2, empty_visits: 1, personalized_topics: 8),
+        "collaborative" =>
+          include(visits: 4, eligible_visits: 1, empty_visits: 3, personalized_topics: 5),
+      )
+    end
+
     it "combines durable counters with live increments and unions visitors across seven days" do
       now = Time.current
       freeze_time(1.day.ago)

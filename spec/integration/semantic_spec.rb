@@ -79,7 +79,7 @@ RSpec.describe PersonalizedFeed::Semantic::Neighbors do
 
     PersonalizedFeed::Feed::Prepare.call(user)
 
-    inventory = PersonalizedFeed::Feed::Prepare.inventory(user.id)
+    inventory = PersonalizedFeed::Feed::Prepare.inventory(user)
     expect(inventory[:candidates].map { |candidate| candidate[:topic_id] }).not_to include(
       archive.id,
     )
@@ -94,7 +94,7 @@ RSpec.describe PersonalizedFeed::Semantic::Neighbors do
     freeze_time(6.minutes.from_now)
     PersonalizedFeed::Feed::Prepare.call(user)
 
-    expect(TopicQuery.new(user).list_personalized.topics.map(&:id)).to eq([seed.id, archive.id])
+    expect(TopicQuery.new(user).list_personalized.topics.map(&:id)).to eq([archive.id])
     expect(PersonalizedFeed::Feed::Metrics.summary).to include(
       preparations: 2,
       archive_preparations: 1,

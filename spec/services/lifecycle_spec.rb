@@ -25,7 +25,7 @@ RSpec.describe PersonalizedFeed do
       .with(topic, mode: :all)
       .returns([neighbor.id])
     PersonalizedFeed::Feed::Prepare.call(user)
-    candidates = PersonalizedFeed::Feed::Prepare.inventory(user.id)[:candidates]
+    candidates = PersonalizedFeed::Feed::Prepare.inventory(user)[:candidates]
     expect(candidates.find { |c| c[:topic_id] == neighbor.id }[:penalty]).to be > 0
   end
 

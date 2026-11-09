@@ -51,6 +51,10 @@ module PersonalizedFeed
             if flags and bit.band(flags, mask) == 0 then
               snapshot.issued[id] = bit.bor(flags, mask)
               counts[event.kind] = counts[event.kind] + 1
+              if snapshot.method == 'semantic' or snapshot.method == 'collaborative' then
+                local counter = snapshot.method .. '_' .. event.kind
+                counts[counter] = (counts[counter] or 0) + 1
+              end
               local entry = exposures[id] or {count = 0, at = now}
               entry.at = now
               if mask == 2 then entry.count = 0
@@ -87,7 +91,8 @@ module PersonalizedFeed
           end
           snapshot = State.read(user.id, "snapshots", {})[token.to_sym]
           if !snapshot || snapshot[:created_at] < TTL.ago.to_i ||
-               snapshot[:version] != Build::VERSION || snapshot[:revision] != State.version(user.id)
+               snapshot[:version] != Build::VERSION ||
+               snapshot[:revision] != State.version(user.id) || snapshot[:model] != Source.key(user)
             raise Discourse::NotFound
           end
           return snapshot
@@ -103,6 +108,8 @@ module PersonalizedFeed
           rows: rows.map { |row| row.slice(:topic_id, :source) },
           personalized_candidate_ids:,
           version: Build::VERSION,
+          model: Source.key(user),
+          method: PersonalizedFeed.opted_out?(user) ? nil : Source.kind(user),
           created_at: Time.current.to_i,
           issued: {
           },

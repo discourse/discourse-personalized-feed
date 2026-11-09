@@ -15,12 +15,20 @@ let feedback;
 let disabled;
 let issuedTopic;
 let embeddingsAvailable;
-let preferencesRequests;
+let statusRequests;
 let events;
 let reasonKind;
 let failPreferences;
 let failFeedback;
 let showNewBadge;
+let recommendationMethod;
+let preparationStatus;
+let preparationStatuses;
+let emptyFeed;
+let revealReadyTopics;
+let feedRequests;
+let prepareRequests;
+let failPrepare;
 
 function setupFeed(needs) {
   needs.user({ can_use_personalized_feed: true });
@@ -29,15 +37,24 @@ function setupFeed(needs) {
     feedback = null;
     disabled = false;
     embeddingsAvailable = true;
-    preferencesRequests = 0;
+    statusRequests = 0;
     events = [];
     reasonKind = "semantic";
     failPreferences = false;
     failFeedback = false;
     showNewBadge = false;
+    recommendationMethod = "semantic";
+    preparationStatus = "ready";
+    preparationStatuses = [];
+    emptyFeed = false;
+    revealReadyTopics = false;
+    feedRequests = 0;
+    prepareRequests = 0;
+    failPrepare = false;
   });
   needs.pretender((server, helper) => {
     server.get("/personalized.json", () => {
+      feedRequests++;
       const fixture = cloneJSON(DiscoveryFixtures["/latest.json"]);
       fixture.topic_list.topics = fixture.topic_list.topics.slice(0, 2);
       issuedTopic = fixture.topic_list.topics[0].id;
@@ -52,6 +69,9 @@ function setupFeed(needs) {
         fixture.topic_list.topics = fixture.topic_list.topics.filter(
           (topic) => topic.id !== Number(feedback.topicId)
         );
+      }
+      if (emptyFeed) {
+        fixture.topic_list.topics = [];
       }
       fixture.topic_list.more_topics_url = null;
       return helper.response(fixture);
@@ -70,12 +90,28 @@ function setupFeed(needs) {
       };
       return helper.response({ success: "OK" });
     });
+    server.get("/personalized-feed/status.json", () => {
+      statusRequests++;
+      if (failPreferences) {
+        return helper.response(500, { errors: ["Status unavailable"] });
+      }
+      preparationStatus = preparationStatuses.shift() || preparationStatus;
+      if (preparationStatus === "ready" && revealReadyTopics) {
+        emptyFeed = false;
+      }
+      return helper.response({
+        recommendation_method: recommendationMethod,
+        preparation_status: preparationStatus,
+        personalization_disabled: disabled,
+      });
+    });
     server.get("/personalized-feed/preferences.json", () => {
-      preferencesRequests++;
       if (failPreferences) {
         return helper.response(500, { errors: ["Status unavailable"] });
       }
       return helper.response({
+        recommendation_method: recommendationMethod,
+        preparation_status: preparationStatus,
         personalization_disabled: disabled,
         embeddings_available: embeddingsAvailable,
         seeds: [
@@ -86,6 +122,12 @@ function setupFeed(needs) {
           },
         ],
       });
+    });
+    server.post("/personalized-feed/prepare.json", () => {
+      prepareRequests++;
+      return failPrepare
+        ? helper.response(500, { errors: ["Preparation unavailable"] })
+        : helper.response(204, null);
     });
     server.put("/personalized-feed/opt-out", (request) => {
       disabled =
@@ -157,65 +199,167 @@ acceptance("Personalized feed", function (needs) {
     });
   });
 
-  ["hot", "fresh"].forEach((kind) => {
-    test(`explains ${kind} recommendations only in the menu`, async function (assert) {
-      reasonKind = kind;
-      await visit("/personalized");
-      assert.dom(".personalized-feed-reasons").hasText("");
-      await click(".personalized-feed-options");
-      assert
-        .dom(".personalized-feed-menu__reason")
-        .includesText(
-          kind === "hot"
-            ? "community’s popular discussions"
-            : "recently active discussions"
-        );
-      assert
-        .dom(".personalized-feed-menu__reason")
-        .includesText("not necessarily because of your activity");
-    });
+  test("explains fresh exploration only in the menu", async function (assert) {
+    reasonKind = "fresh";
+    await visit("/personalized");
+    assert.dom(".personalized-feed-reasons").hasText("");
+    await click(".personalized-feed-options");
+    assert
+      .dom(".personalized-feed-menu__reason")
+      .includesText("recently active discussions");
+    assert
+      .dom(".personalized-feed-menu__reason")
+      .includesText("not necessarily because of your activity");
   });
 
-  test("shows one fallback notice for multiple topics from backend status", async function (assert) {
+  test("explains shared likes without requiring embeddings", async function (assert) {
+    reasonKind = recommendationMethod = "collaborative";
     embeddingsAvailable = false;
     await visit("/personalized");
     assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
-    assert.dom(".personalized-feed-status").exists({ count: 1 });
-    assert
-      .dom(".personalized-feed-status")
-      .includesText("Topic embeddings are unavailable");
-    assert.strictEqual(preferencesRequests, 1);
+    assert.dom(".personalized-feed-preparation").doesNotExist();
     await click(".personalized-feed-options");
-    assert.strictEqual(
-      preferencesRequests,
-      1,
-      "opening a row menu makes no status request"
-    );
+    assert
+      .dom(".personalized-feed-menu__reason")
+      .includesText("likes shared across discussions that interest you");
+    assert.strictEqual(statusRequests, 1);
+    await triggerKeyEvent(document.activeElement, "keydown", "Escape");
+    await click(".personalized-feed-tune");
+    assert.dom(".personalized-feed-preferences .alert-info").doesNotExist();
+    assert.dom(".personalized-feed-preferences").doesNotIncludeText("popular");
   });
 
-  test("does not infer unavailable embeddings from hot rows", async function (assert) {
-    reasonKind = "hot";
+  test("shows unavailable recommendations without a generic topic list", async function (assert) {
+    preparationStatus = "unavailable";
+    embeddingsAvailable = false;
+    emptyFeed = true;
     await visit("/personalized");
-    assert.dom(".personalized-feed-status").doesNotExist();
+    assert.dom(".topic-list").doesNotExist();
+    assert
+      .dom(".personalized-feed-preparation")
+      .includesText("Recommendations are temporarily unavailable");
+    assert
+      .dom(".personalized-feed-preparation a")
+      .hasAttribute("href", "/latest");
+    assert.strictEqual(statusRequests, 1);
   });
 
-  test("distinguishes opting out from unavailable embeddings", async function (assert) {
+  test("distinguishes opting out from unavailable recommendations", async function (assert) {
     disabled = true;
     embeddingsAvailable = false;
+    emptyFeed = true;
+    preparationStatus = "disabled";
     await visit("/personalized");
     assert
-      .dom(".personalized-feed-status")
-      .hasText(
-        "Personalization is off. Your feed uses popular and recently active discussions."
-      );
-    assert.dom(".personalized-feed-status").doesNotIncludeText("unavailable");
+      .dom(".personalized-feed-preparation")
+      .includesText("Personalization is off");
+    assert
+      .dom(".personalized-feed-preparation")
+      .doesNotIncludeText("unavailable");
   });
 
-  test("keeps the feed usable when status cannot be loaded", async function (assert) {
+  test("keeps an existing feed usable when status cannot be loaded", async function (assert) {
     failPreferences = true;
     await visit("/personalized");
     assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
-    assert.dom(".personalized-feed-status").doesNotExist();
+    assert.dom(".personalized-feed-preparation").doesNotExist();
+  });
+
+  test("refreshes an empty first visit once when preparation finishes", async function (assert) {
+    emptyFeed = revealReadyTopics = true;
+    preparationStatuses = ["pending", "pending", "ready"];
+    await visit("/personalized");
+    assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
+    assert.dom(".personalized-feed-preparation").doesNotExist();
+    assert.strictEqual(
+      feedRequests,
+      2,
+      "only the initial empty list is replaced"
+    );
+    assert.strictEqual(statusRequests, 4);
+  });
+
+  test("does not poll or refresh a populated feed while preparation runs", async function (assert) {
+    preparationStatus = "pending";
+    await visit("/personalized");
+    assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
+    assert.strictEqual(statusRequests, 1);
+    assert.strictEqual(feedRequests, 1);
+  });
+
+  test("can prepare again after changing interests on the same visit", async function (assert) {
+    emptyFeed = revealReadyTopics = true;
+    preparationStatuses = ["pending", "ready"];
+    await visit("/personalized");
+    await click(".personalized-feed-options");
+
+    emptyFeed = true;
+    preparationStatuses = ["pending", "ready"];
+    await click(".personalized-feed-more");
+
+    assert.strictEqual(feedRequests, 4);
+    assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
+    assert.dom(".personalized-feed-preparation").doesNotExist();
+  });
+
+  test("stops waiting and allows retrying preparation", async function (assert) {
+    emptyFeed = true;
+    preparationStatus = "pending";
+    await visit("/personalized");
+    assert
+      .dom(".personalized-feed-preparation")
+      .includesText("Your feed needs a little longer");
+    assert
+      .dom(".personalized-feed-preparation")
+      .hasAttribute("aria-busy", "false");
+    assert.strictEqual(statusRequests, 16, "polling has a finite budget");
+    assert.strictEqual(feedRequests, 1);
+    emptyFeed = false;
+    preparationStatus = "ready";
+    await click(".personalized-feed-preparation__retry");
+    assert.strictEqual(prepareRequests, 1);
+    assert.strictEqual(feedRequests, 2);
+    assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
+  });
+
+  test("offers another retry after preparation fails", async function (assert) {
+    emptyFeed = true;
+    preparationStatus = "failed";
+    failPrepare = true;
+    await visit("/personalized");
+    await click(".personalized-feed-preparation__retry");
+    assert.strictEqual(prepareRequests, 1);
+    assert.dom(".personalized-feed-preparation__retry").isNotDisabled();
+    assert
+      .dom(".personalized-feed-preparation")
+      .includesText("We couldn’t prepare your feed");
+  });
+
+  ["no_history", "no_matches"].forEach((status) => {
+    test(`provides an honest ${status} state without waiting`, async function (assert) {
+      emptyFeed = true;
+      preparationStatus = status;
+      await visit("/personalized");
+      assert.dom(".topic-list").doesNotExist();
+      assert
+        .dom(".personalized-feed-preparation")
+        .includesText(
+          status === "no_history"
+            ? "Read, like, or reply to a few discussions"
+            : "No recommendations right now"
+        );
+      assert.dom(".personalized-feed-preparation__retry").doesNotExist();
+      assert.strictEqual(statusRequests, 1);
+    });
+  });
+
+  test("does not repeatedly refresh an empty ready inventory", async function (assert) {
+    emptyFeed = true;
+    await visit("/personalized");
+    assert.strictEqual(feedRequests, 2);
+    assert
+      .dom(".personalized-feed-preparation")
+      .includesText("No recommendations right now");
   });
 
   test("disables feedback actions while saving", async function (assert) {

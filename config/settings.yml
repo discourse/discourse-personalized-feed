@@ -7,6 +7,11 @@ personalized_feed:
     type: group_list
     allow_any: false
     refresh: true
+  personalized_feed_collaborative_groups:
+    default: ""
+    type: group_list
+    allow_any: false
+    refresh: true
   personalized_feed_excluded_categories:
     default: ""
     type: category_list

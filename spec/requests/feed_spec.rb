@@ -23,11 +23,10 @@ RSpec.describe "Activity-based personalized topic list" do
     RateLimiter.new(limited_user, "personalized-feed-build", 60, 1.minute)
   end
 
-  it "delivers a standard list without embeddings or an interest catalog" do
+  it "returns an empty standard list before personalized recommendations are ready" do
     get "/personalized.json"
     expect(response.status).to eq(200)
-    expect(topics.map { |t| t["id"] }).to include(topic.id)
-    expect(topics.first["personalized_snapshot"]).to be_present
+    expect(topics).to be_empty
     expect(PersonalizedFeed::Feed::Metrics.summary[:served]).to eq(topics.length)
     expect(PersonalizedFeed::Feed::Metrics.summary[:exposed]).to eq(0)
     expect(PersonalizedFeed::State.read(user.id, "pending", {})).to be_empty
@@ -69,11 +68,7 @@ RSpec.describe "Activity-based personalized topic list" do
       )
 
       expect(response.status).to eq(200)
-      expect(topics.map { |row| row["id"] }).to contain_exactly(
-        topic.id,
-        related.id,
-        replacement.id,
-      )
+      expect(topics.map { |row| row["id"] }).to eq([related.id])
       expect(topics.first).to include(
         "id" => related.id,
         "personalized_reasons" => [{ "kind" => "semantic" }],
@@ -111,7 +106,8 @@ RSpec.describe "Activity-based personalized topic list" do
       store_inventory(
         user.id,
         {
-          candidates: [{ topic_id: archive.id, score: 1.0, seed_id: topic.id }],
+          candidates:
+            [topic, recent, archive].map { |candidate| { topic_id: candidate.id, score: 1.0 } },
           prepared_at: 8.days.ago.to_i,
         },
       )
@@ -145,9 +141,18 @@ RSpec.describe "Activity-based personalized topic list" do
 
     it "counts the four disjoint last-post age ranges on delivered first pages" do
       freeze_time
-      [100, 250, 1000].each do |days|
-        Fabricate(:topic_with_op, last_posted_at: days.days.ago, bumped_at: Time.current)
-      end
+      aged_topics =
+        [100, 250, 1000].map do |days|
+          Fabricate(:topic_with_op, last_posted_at: days.days.ago, bumped_at: Time.current)
+        end
+      PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
+      store_inventory(
+        user.id,
+        {
+          candidates:
+            ([topic] + aged_topics).map { |candidate| { topic_id: candidate.id, score: 1.0 } },
+        },
+      )
 
       get "/personalized.json"
       expect(response.status).to eq(200)
@@ -243,6 +248,8 @@ RSpec.describe "Activity-based personalized topic list" do
   end
 
   it "rechecks permission after a snapshot is created" do
+    PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
+    store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0 }] })
     snapshot = PersonalizedFeed::Feed::Snapshot.fetch(user)
     topic.update!(category: Fabricate(:private_category, group: Fabricate(:group)))
     get "/personalized.json", params: { snapshot: snapshot[:token] }
@@ -262,6 +269,8 @@ RSpec.describe "Activity-based personalized topic list" do
   end
 
   it "records only issued exposures, idempotently, without learning from them" do
+    PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
+    store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0 }] })
     get "/personalized.json"
     snapshot = topics.first["personalized_snapshot"]
     payload = { events: [{ topic_id: topic.id, snapshot:, kind: "exposed" }] }
@@ -282,6 +291,8 @@ RSpec.describe "Activity-based personalized topic list" do
   end
 
   it "dismisses a topic across every source and supports undo" do
+    PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
+    store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0 }] })
     put "/personalized-feed/feedback/#{topic.id}.json", params: { mode: "dismiss" }
     expect(response.status).to eq(200)
     get "/personalized.json"
@@ -299,6 +310,8 @@ RSpec.describe "Activity-based personalized topic list" do
   end
 
   it "deletes reading evidence and invalidates snapshots on opt-out" do
+    PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
+    store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0 }] })
     PersonalizedFeed::State.activate(user)
     PersonalizedFeed::Activity::RecordReading.call(
       user_id: user.id,
@@ -358,19 +371,19 @@ RSpec.describe "Activity-based personalized topic list" do
       Fabricate(:topic_with_op, category: Fabricate(:private_category, group: Fabricate(:group)))
     dismissed = Fabricate(:topic_with_op)
     PersonalizedFeed::Feedback.create!(user:, topic: dismissed, dismissed: true)
-    hot = Fabricate(:topic_with_op)
+    exploration = Fabricate(:topic_with_op)
     related = Fabricate(:topic_with_op)
     PersonalizedFeed::Feed::Build
       .stubs(:call)
       .yields([muted.id, private_topic.id, dismissed.id, topic.id, related.id])
       .returns(
-        ranked(muted, private_topic, dismissed) + [{ topic_id: hot.id, source: "hot" }] +
+        ranked(muted, private_topic, dismissed) + [{ topic_id: exploration.id, source: "fresh" }] +
           ranked(topic, related),
       )
     PersonalizedFeed::Feed::Metrics.record(user.id, sessions: 100)
 
     get "/personalized.json"
-    expect(topics.map { |row| row["id"] }).to eq([hot.id, topic.id])
+    expect(topics.map { |row| row["id"] }).to eq([exploration.id, topic.id])
     url = response.parsed_body.dig("topic_list", "more_topics_url")
     get url
     get url
@@ -406,16 +419,15 @@ RSpec.describe "Activity-based personalized topic list" do
         prepared_at: Time.current.to_i,
       },
     )
-    TopicHotScore.create!(topic:, score: 100)
 
-    stub_const(PersonalizedFeed::Feed::Build, :LIMIT, 1) { get "/personalized.json" }
+    stub_const(PersonalizedFeed::Feed::Build, :LIMIT, 0) { get "/personalized.json" }
 
-    expect(topics.map { |row| row["id"] }).to eq([topic.id])
+    expect(topics).to be_empty
     expect(PersonalizedFeed::Feed::Metrics.summary).to include(
       measured_visits: 1,
       eligible_personalized_visits: 1,
       personalized_first_page_topics: 0,
-      first_page_topics: 1,
+      first_page_topics: 0,
     )
   end
 

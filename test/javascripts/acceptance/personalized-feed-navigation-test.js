@@ -24,6 +24,13 @@ for (const mobile of [false, true]) {
         server.get("/personalized.json", () =>
           helper.response(cloneJSON(DiscoveryFixtures["/latest.json"]))
         );
+        server.get("/personalized-feed/status.json", () =>
+          helper.response({
+            recommendation_method: "semantic",
+            preparation_status: "ready",
+            personalization_disabled: false,
+          })
+        );
         server.get("/personalized-feed/preferences.json", () =>
           helper.response({
             personalization_disabled: false,

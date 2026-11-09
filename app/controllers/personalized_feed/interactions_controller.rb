@@ -52,7 +52,7 @@ module PersonalizedFeed
         feedback.save!
         Feed::Snapshot.invalidate(current_user.id)
       end
-      Feed::Prepare.enqueue(current_user.id)
+      Feed::Prepare.enqueue(current_user)
       render json: success_json
     end
 

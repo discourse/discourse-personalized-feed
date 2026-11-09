@@ -24,6 +24,13 @@ export default class PersonalizedFeedPreferencesModal extends Component {
     this.load();
   }
 
+  get recommendationsUnavailable() {
+    return (
+      this.data?.recommendation_method !== "collaborative" &&
+      this.data?.embeddings_available === false
+    );
+  }
+
   async load() {
     try {
       this.data = await ajax("/personalized-feed/preferences.json");
@@ -115,11 +122,13 @@ export default class PersonalizedFeedPreferencesModal extends Component {
                 {{i18n "personalized_feed.disabled_description"}}
               </p>
             {{else}}
-              {{#unless this.data.embeddings_available}}
+              {{#if this.recommendationsUnavailable}}
                 <p class="alert alert-info">
-                  {{i18n "personalized_feed.fallback"}}
+                  {{i18n
+                    "personalized_feed.preparation.unavailable.description"
+                  }}
                 </p>
-              {{/unless}}
+              {{/if}}
               <section
                 class="personalized-feed-preferences__evidence"
                 aria-labelledby="personalized-feed-evidence-title"

@@ -3,8 +3,10 @@
 ## Native list and instance isolation
 
 `TopicQuery#list_personalized` produces a normal `TopicList`; the core discovery UI renders it.
-Homepage selection is optional placement of that list. Existing Discourse AI topic embeddings
-supply symmetric semantic retrieval. No training, cross-site behavioral data, or LLM labeling
+Homepage selection is optional placement of that list. Eligible users use semantic retrieval by
+default, or topic co-like retrieval when in `personalized_feed_collaborative_groups`. This setting
+is empty by default and cannot grant feed access. Existing Discourse AI topic embeddings
+supply semantic retrieval. No training, cross-site behavioral data, or LLM labeling
 is required. All Redis commands, including Lua keys and HyperLogLog commands, use the site's
 Discourse Redis namespace.
 
@@ -28,7 +30,7 @@ fully expired records. Normal browsing does not extend the database record's lif
 an activity timestamp. Explicit feedback and opt-out remain in their existing database records.
 
 Redis owns transient reading batches, feed snapshots, exposure state, request throttling and
-worker leases. It also caches shared semantic neighbors. Its user state uses the `pf:v5`
+worker leases. It also caches shared semantic or collaborative neighbors. Its user state uses the `pf:v5`
 namespace; the durable generation and the transient snapshot revision have separate purposes.
 Database generation fences preference changes, and a durable owner token fences replaced
 workers. Redis revision invalidates snapshots and work after transient state is recreated.
@@ -40,7 +42,7 @@ feature/group access and submits a reading increment. Core's normal timing and r
 updates are unchanged. The access check can use core's memoized group membership; the buffer
 operation itself is one Redis script, with no SQL and no job scheduling.
 
-A user must have visited the feed in the past 24 hours. The script cannot create or reactivate
+A user must have opened the feed or been activated by dispatched warming in the past 24 hours. The script cannot create or reactivate
 state. It accepts at most 60 seconds per callback, caps a pending topic at five minutes, and
 retains at most 64 recently updated topics. Pending IDs are tentative evidence: eligibility and
 privacy are checked before profile inclusion, and explicit exclusions are applied before seed
@@ -55,7 +57,7 @@ scan (or 30 days for bootstrap). Very busy intervals intentionally favor the mos
 Eligibility filtering and ranking reduce inferred evidence to 48 stored topics. Explicit
 more-like-this is overlaid when selecting seeds, without becoming inferred evidence.
 Exclusion/dismissal prevents seed use without deleting the saved inference, allowing restoration.
-The strongest 12 permitted seeds drive semantic retrieval. No named interests or single averaged
+The strongest 12 permitted seeds drive the selected retrieval method. No named interests or single averaged
 user vector are necessary. Preferences read saved evidence and current explicit choices; they do
 not bootstrap reading history or scan new actions during navigation.
 
@@ -74,20 +76,23 @@ remains available. An old acknowledgement cannot remove a replacement batch.
 
 ## Background preparation and budgets
 
-Only feed requests and explicit controls request preparation; ordinary reading never does.
-A normal feed visit requests refresh when the prepared pool is over an hour old, missing,
-or from another embedding model. Warm visits within an hour reuse it. Explicit feedback
-marks preparation needed, including when the request must wait for the minimum interval.
-Requests coalesce for 15 minutes while a job is queued. Preparation requests and successful publications have a five-minute
-minimum interval, including across feedback changes. Explicit dismissal still takes effect
-immediately; semantic preference changes may wait for this preparation interval.
+Feed requests and explicit controls request preparation through `Feed::Scheduler`. The supported
+`user_seen` event offers recently active eligible users to a site-namespaced Redis warming queue;
+reading callbacks never enqueue jobs. Pending warming is capped at 500 IDs, the cooldown index at
+2,000 IDs, both with one-hour expiry. The per-minute dispatcher inspects at most ten users and
+starts at most one low-priority warm job, protected by one site-wide outstanding warm lease.
+It checks current access, opt-out, provider availability and whether refresh is due before activation.
+Actual feed demand uses the default queue and can supersede queued warm work through a new token.
 
-Owner-token leases permit one running preparation per user and two per site, with a 120-second
-lease. Queries check ownership during retrieval, and publication is fenced against expired or
-replaced leases. Two-second statement timeouts constrain individual vector searches. Capacity
-contention leaves the fallback usable; a later feed request retries rather than generating an
-unbounded chain of delayed jobs. Failures have no automatic Sidekiq retry chain; a later
-feed request can retry after the same request floor. Stale, disabled, or inactive jobs do no semantic work.
+Prepared pools refresh after an hour or when feedback marks preparation needed. Requests coalesce
+for 15 minutes and have a five-minute floor. A changed retrieval model bypasses the previous model's
+floor. Explicit retry is rate-limited at the controller and can bypass request throttling when
+no live request remains; the five-minute floor after successful preparation still applies.
+Owner leases permit one running preparation per user and two per site, with a 120-second expiry.
+Warm work uses only one slot so the other remains available to demand. Busy jobs retry after 15,
+30 and 60 seconds, then report failure. Other failures have no automatic retry chain.
+Publication checks the current user's source/model as well as the existing generation and lease
+fences. Request tokens stop obsolete warm jobs from clearing a promoted demand request or its errors.
 
 For each of up to 12 seeds, retrieval searches three disjoint last-post age bands: 0–30,
 31–180, and 181–365 days. Default budgets are 30, 20, and 10 matches. A site-namespaced hourly
@@ -122,22 +127,27 @@ weekly visitors margin to return to personalized results. The one-hour refresh t
 independent of retention: a usable pool serves immediately while refresh runs in the background;
 feed requests never retrieve vectors. Failed refreshes do not erase or extend the saved pool.
 Current eligibility checks apply to retained candidates and their seeds. Expired pools and pools
-from another embedding model are not reused; missing or unavailable embeddings use Hot/recent
-fallback. Existing pools keep their saved expiry until successful preparation replaces them;
+from another retrieval model are not reused. Missing inventory produces a preparation state;
+unavailable embeddings produce an unavailable state only for semantic users. Existing pools keep their saved expiry until successful preparation replaces them;
 the retention change does not backfill or revive old pools.
 
 ## Ranking and pagination
 
-The request combines prepared candidates, 100 Hot topics and 50 topics with the newest last-post
-timestamps. Only
-lightweight columns are loaded for ranking. Read-state, bounded repeated-exposure penalties,
-explicit affinity, freshness and soft diversity affect ordering. Every tenth slot prefers an
-available nonsemantic candidate. These are starting heuristics, not calibrated probabilities.
+The request ranks prepared positive candidates with freshness, read-state, exposure and affinity
+adjustments. Hot contributes no candidates or score. Up to 50 recently active topics supply
+exploration only at every tenth position while personal candidates remain. They never fill an
+empty or exhausted personalized pool. Soft category diversity applies to personalized candidates.
+No generic fallback replaces missing history or insufficient collaborative support.
+
+An empty initial list obtains `preparation_status` from preferences: pending, ready, no_history,
+no_matches, unavailable, failed, or disabled. The frontend polls pending status up to 15 times at
+two-second intervals, then offers retry and Latest navigation. A ready initial list refreshes once.
+Navigation cancels polling, late responses are ignored, and populated lists remain stable.
 
 Age is measured from `last_posted_at`, falling back to `created_at`, never `bumped_at`. A
 concurrently built partial index on that expression and topic ID supports recent retrieval
 without a full topic-table sort; it covers visible, undeleted regular topics. The
-entire relevance/Hot/freshness score is multiplied by `0.5 ** (max(age_days - 30, 0) / 90)`.
+entire relevance/freshness score is multiplied by `0.5 ** (max(age_days - 30, 0) / 90)`.
 The first month has no multiplicative age penalty; the existing small additive freshness bonus
 still favors newer activity. This changes no read-state policy. Topics older than a year sort
 after all younger topics, including during diversity and exploration selection.
@@ -154,8 +164,8 @@ Each fresh visit creates one of at most three user-scoped snapshots. A snapshot 
 and bounded issued-topic/interaction flags. It has
 its own 30-minute TTL, independent of the profile's 30-day database expiry. Older tabs may lose their snapshot
 when the three-snapshot cap is exceeded and must refresh. Background publication leaves
-existing snapshots unchanged; new inventory applies on the next visit or manual refresh.
-There is no polling, automatic list replacement, or readiness prompt.
+populated snapshots unchanged; an empty first visit can refresh once after preparation is ready.
+Readiness polling is limited to empty initial lists; populated lists remain stable.
 
 Pagination uses a cursor in the immutable ranked sequence. Core Guardian/mute restrictions and
 plugin public-topic/exclusion rules are applied to an ID-only eligibility query; the selected
@@ -178,8 +188,8 @@ Daily Redis counters aggregate visits/served/exposed/opened. HyperLogLog estimat
 there are no user event rows behind the admin dashboard. Separate counters measure fresh
 first-page visits with an eligible positive personalized candidate in the input pool before ranking truncation,
 and delivered first-page topics with positive personalized contribution out of all first-page
-topics. Delivery visibility, mutes, and dismissals apply before counting. Semantic/Hot overlaps
-count as personalized contribution. Pagination cannot add to these counters, and their visit
+topics. Delivery visibility, mutes, and dismissals apply before counting. Topics with positive
+contribution from the selected recommendation source count as personalized. Pagination cannot add to these counters, and their visit
 denominator starts alongside measurement rather than reusing older snapshot counts. Aggregate keys expire after 30 days.
 
 Fresh first pages also record four disjoint last-post age counts (0–30, 31–180, 181–365,
@@ -210,13 +220,13 @@ influence from dismissed, excluded, or ineligible seeds; penalty provenance is b
 Opt-out clears inventory, snapshots, buffered activity, and inferred evidence. Queued/in-flight work cannot publish across a preference revision, opt-out,
 cache eviction/recreation, or worker lease loss. User deletion removes explicit feedback,
 the prepared database record and transient user state. Site-wide aggregate daily totals remain.
-No new feature settings are introduced.
+The empty-by-default collaborative group setting selects retrieval without granting access.
 
 ## Failure and scope boundaries
 
 Redis buffers and snapshots are disposable; their loss does not erase the saved profile or
-recommendation pool. Missing/expired inventory serves Hot/recent; missing snapshots require
-refreshing. Snapshot/source attribution and aggregate diagnostics are best effort. Redis remains
+recommendation pool. Missing/expired inventory exposes preparation status; missing snapshots require
+refreshing. Changing retrieval models also rejects pagination from the previous model. Snapshot/source attribution and aggregate diagnostics are best effort. Redis remains
 part of Discourse's infrastructure; the database split does not support operating through a
 Redis outage.
 
@@ -229,3 +239,21 @@ application rows on a fresh install.
 Public-topic recommendations only. Detailed sampled experiments, secured-category retrieval,
 more diverse seed selection and a supported replacement for the core timing prepend remain
 separate release work. See the roadmap and performance notes.
+
+## Collaborative retrieval and comparison
+
+`Collaborative::Neighbors` implements the same recent/archive/all interface as semantic lookup.
+It uses 180 days of undeleted likes on visible, regular posts in eligible public topics. A query
+samples at most 1,000 seed likes, 200 distinct co-likers, and 200 likes per co-liker. User-topic
+connections are deduplicated; candidates need two independent co-likers. Scores discount prolific
+users and approximate candidate popularity using topic like counts, then shrink low support.
+The existing activity bands allocate up to 60 results. Shared caches expire hourly and cached seed
+and candidate eligibility is rechecked. Read-derived seeds support users who do not click Like.
+Both positive and negative retrieval use the selected provider; there is no embedding fallback.
+
+Daily metrics include fixed counters for semantic and collaborative visits, eligible visits, empty
+visits, first-page rows, personal contribution, exposures, opens and preparations. Snapshot method
+attribution keeps an interaction associated with the list that actually supplied it. Opted-out
+visits are excluded from method counters. Existing aggregate totals remain compatible. New counters
+start at deployment; old zero values are not reconstructed observations. Admin comparisons and the
+Data Explorer method query expose them, without individual event histories or a causal A/B claim.

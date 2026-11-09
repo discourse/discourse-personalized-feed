@@ -10,20 +10,20 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
   end
 
   it "enqueues only for active feed users, coalesces requests, and observes a five-minute floor" do
-    expect { described_class.enqueue(user.id) }.not_to change {
+    expect { described_class.enqueue(user) }.not_to change {
       Jobs::PersonalizedFeedPrepare.jobs.size
     }
     PersonalizedFeed::State.activate(user)
-    expect { 10.times { described_class.enqueue(user.id) } }.to change {
+    expect { 10.times { described_class.enqueue(user) } }.to change {
       Jobs::PersonalizedFeedPrepare.jobs.size
     }.by(1)
     described_class.call(user)
     PersonalizedFeed::State.invalidate(user.id)
-    expect { described_class.enqueue(user.id) }.not_to change {
+    expect { described_class.enqueue(user) }.not_to change {
       Jobs::PersonalizedFeedPrepare.jobs.size
     }
     freeze_time(6.minutes.from_now)
-    expect { described_class.enqueue(user.id) }.to change {
+    expect { described_class.enqueue(user) }.to change {
       Jobs::PersonalizedFeedPrepare.jobs.size
     }.by(1)
   end
@@ -42,10 +42,10 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
 
   it "keeps the request floor when instance capacity is exhausted" do
     PersonalizedFeed::State.activate(user)
-    described_class.enqueue(user.id)
+    described_class.enqueue(user)
     2.times { |i| Discourse.redis.set("pf:v5:prepare-slot:#{i}", "other", ex: 120) }
     described_class.call(user)
-    expect { 10.times { described_class.enqueue(user.id) } }.not_to change {
+    expect { 10.times { described_class.enqueue(user) } }.not_to change {
       Jobs::PersonalizedFeedPrepare.jobs.size
     }
   end
@@ -119,23 +119,23 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
   it "retains published candidates for two weeks and rejects expired or mismatched models" do
     PersonalizedFeed::State.activate(user)
     described_class.call(user)
-    inventory = described_class.inventory(user.id)
+    inventory = described_class.inventory(user)
     expect(inventory).to be_present
     expect(PersonalizedFeed::UserState.find_by(user_id: user.id).inventory_expires_at).to eq_time(
       14.days.from_now,
     )
     freeze_time(14.days.from_now - 1.hour)
     Jobs::PersonalizedFeedCleanup.new.execute({})
-    expect(described_class.inventory(user.id)).to eq(inventory)
+    expect(described_class.inventory(user)).to eq(inventory)
     freeze_time(1.hour.from_now)
-    expect(described_class.inventory(user.id)).to be_nil
+    expect(described_class.inventory(user)).to be_nil
     Jobs::PersonalizedFeedCleanup.new.execute({})
     expect(PersonalizedFeed::UserState.find_by(user:).inventory_expires_at).to be_nil
     store_inventory(
       user.id,
       inventory.merge(prepared_at: Time.current.to_i, model: "previous-model"),
     )
-    expect(described_class.inventory(user.id)).to be_nil
+    expect(described_class.inventory(user)).to be_nil
   end
 
   it "preserves a usable pool across feedback while fencing an in-flight publication" do
@@ -157,7 +157,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
 
     described_class.call(user)
 
-    expect(described_class.inventory(user.id)).to eq(previous_inventory)
+    expect(described_class.inventory(user)).to eq(previous_inventory)
     expect(described_class.refresh_needed?(user.id, previous_inventory)).to eq(true)
   end
 end

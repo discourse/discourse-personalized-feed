@@ -72,12 +72,12 @@
   }
 }
 
-.personalized-feed-status {
-  padding: 0.75em 1em;
-  margin-block-end: 1em;
-  color: var(--primary);
-  background: var(--primary-very-low);
-  border-radius: var(--d-border-radius);
+.personalized-feed-preparation {
+  padding-block: var(--space-6);
+
+  .empty-state__container {
+    margin-block-start: var(--space-4);
+  }
 }
 
 .personalized-feed-preferences {
@@ -201,4 +201,8 @@
   display: flex;
   align-items: center;
   gap: 1em;
+}
+
+.personalized-feed-admin__methods {
+  grid-template-columns: repeat(6, minmax(max-content, 1fr));
 }

@@ -72,6 +72,32 @@ activity scan during navigation. The additional HTTP request remains outside thi
 The storage split was chosen for durable prepared state, reduced retained Redis payload, and
 SQL reporting, not on evidence that Postgres is faster than Redis.
 
+## Collaborative retrieval probe, 2026-10-30
+
+`benchmarks/collaborative_spec.rb` creates 100 public topics, 100 likers and 2,000 likes.
+The sampled seed has 13 likers, and preparation uses three reading-derived seeds with
+embeddings disabled. The local transactional probe measured:
+
+| Operation | Sample range | SQL statements | SQL writes | Candidates |
+| --- | --- | --- | --- | --- |
+| Cold neighbors, three samples | 8.20–13.64 ms | 11 | 0 | 58 |
+| Cached neighbors, three samples | 1.74–1.87 ms | 2 | 0 | 58 |
+| Cold preparation, one sample | 118.79 ms | 62 | 2 | 92 |
+| Cached preparation, two samples | 55.61–63.13 ms | 42 | 2 | 92 |
+
+The cached neighbor path skips graph retrieval but rechecks current topic eligibility.
+`EXPLAIN (ANALYZE, BUFFERS)` on the actual graph query reported 2.4 ms planning and
+1.648 ms execution. PostgreSQL used the post-action post index for seed evidence and
+the user index for each liker's history, processing 260 sampled history rows. Small
+topic/post tables used sequential scans; this fixture did not scan all post actions or
+construct all topic pairs. A larger or skewed dataset may choose a different plan.
+
+These are synthetic local measurements, not full HTTP latency, production capacity,
+concurrency results, or recommendation-quality evidence. The random connected graph does
+not establish useful coverage on a real community with sparse likes. Reproduce with
+`LOAD_PLUGINS=1 bin/rspec plugins/discourse-personalized-feed/benchmarks/collaborative_spec.rb`
+from the Core checkout.
+
 ## Structural guarantees versus unmeasured scale
 
 ### Freshness retrieval probe, 2026-10-26
@@ -94,9 +120,13 @@ they establish retrieval behavior, not production recall or cold-cache throughpu
 
 ### Remaining scale qualification
 
+The October 19 and 26 timings above predate collaborative retrieval and removal of Hot.
+They are historical probes, not measurements of the current request or preparation pipeline.
+
 - No SQL row per serve, exposure, open or reading increment.
 - Fixed budgets for derived user state and independent TTLs for transient data.
-- Preparation follows active feed use, not a periodic sweep or every reading callback.
+- Preparation follows active feed use plus bounded warming of recently active eligible users;
+  it never sweeps all allowed accounts or enqueues from every reading callback.
 - Capped per-user/site preparation concurrency via expiring owner leases and fenced publication.
 - Only page-sized Topic hydration.
 
@@ -107,10 +137,11 @@ representative production-sized benchmarking before a broad rollout.
 
 Specific capacity questions remain:
 
-- Each new snapshot fetches the shared hot/recent pools again. Their result sizes are capped,
+- Each populated new snapshot fetches the shared recent-topic exploration pool. Their result sizes are capped,
   but query work still depends on production data and eligibility filters.
 - Only two preparation leases are available per site. A job that cannot acquire a slot exits;
-  a later feed visit can retry after the request throttle. This protects the database but can
+  bounded retries and explicit retry handle contention. One slot is reserved from speculative
+  warming. This protects the database but can
   delay fresh personalization during bursts. Measure preparation duration, slot contention,
   queue delay and inventory age before changing the concurrency cap.
 - A preparation can perform up to 54 vector searches: three age bands for each of 12 seeds,

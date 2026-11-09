@@ -62,6 +62,10 @@ RSpec.describe PersonalizedFeed::Feed::Build do
   end
 
   it "does not penalize served-but-unseen topics" do
+    store_inventory(
+      user.id,
+      { candidates: [{ topic_id: related.id, score: 1.0, seed_id: seed.id }] },
+    )
     base = described_class.call(user).find { |r| r[:topic_id] == related.id }[:score]
     snapshot = PersonalizedFeed::Feed::Snapshot.fetch(user)
     PersonalizedFeed::Feed::Snapshot.issue(user.id, snapshot[:token], [related.id])
@@ -87,8 +91,28 @@ RSpec.describe PersonalizedFeed::Feed::Build do
       .returns([related.id])
     PersonalizedFeed::Feed::Prepare.call(user)
     expect(PersonalizedFeed::State.version(user.id)).not_to eq(old_revision)
-    expect(PersonalizedFeed::Feed::Prepare.inventory(user.id)).to be_nil
+    expect(PersonalizedFeed::Feed::Prepare.inventory(user)).to be_nil
     expect(described_class.call(user).none? { |r| r[:source] == "semantic" }).to eq(true)
+  end
+
+  it "discards an in-flight semantic preparation when group membership changes its source" do
+    collaborative_group = Fabricate(:group)
+    SiteSetting.personalized_feed_collaborative_groups = collaborative_group.id.to_s
+    PersonalizedFeed::Feedback.create!(user:, topic: seed, affinity: 1)
+    PersonalizedFeed::Semantic::Neighbors
+      .stubs(:call)
+      .with do
+        collaborative_group.add(user)
+        true
+      end
+      .returns([related.id])
+
+    PersonalizedFeed::Feed::Prepare.call(user)
+
+    state = PersonalizedFeed::UserState.find_by(user:)
+    expect(state.prepared_at).to be_nil
+    expect(state.candidates).to be_empty
+    expect(PersonalizedFeed::Feed::Prepare.inventory(user)).to be_nil
   end
 
   it "serves a retained pool immediately and refreshes only after an hour" do
@@ -134,9 +158,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     without_penalty = described_class.call(user).find { |row| row[:topic_id] == related.id }
     expect(without_penalty[:score]).to be > original[:score]
     PersonalizedFeed::Feedback.create!(user:, topic: seed, dismissed: true)
-    without_seed = described_class.call(user).find { |row| row[:topic_id] == related.id }
-    expect(without_seed[:source]).to eq("fresh")
-    expect(without_seed[:score]).to be < without_penalty[:score]
+    expect(described_class.call(user)).to be_empty
   end
 
   it "never adds penalty-only candidates to the pool" do
@@ -160,20 +182,26 @@ RSpec.describe PersonalizedFeed::Feed::Build do
 
   it "still penalizes a candidate that qualifies through the fresh pool" do
     negative = Fabricate(:topic_with_op)
+    matches = Fabricate.times(10, :topic_with_op, last_posted_at: 1.day.ago)
+    related.update!(last_posted_at: 1.minute.from_now)
+    personal_candidates =
+      matches.map { |topic| { topic_id: topic.id, score: 1.0, seed_id: seed.id } }
     inventory = {
-      candidates: [
-        { topic_id: related.id, score: 0.0, penalty: 0.7, penalty_seed_id: negative.id },
-      ],
+      candidates:
+        personal_candidates +
+          [{ topic_id: related.id, score: 0.0, penalty: 0.7, penalty_seed_id: negative.id }],
       model: PersonalizedFeed::Semantic::Neighbors.model_key,
       prepared_at: Time.current.to_i,
     }
     store_inventory(user.id, inventory)
-    penalized = described_class.call(user).find { |row| row[:topic_id] == related.id }
-    expect(penalized[:source]).to eq("fresh")
-    store_inventory(user.id, inventory.merge(candidates: []))
-    unpenalized = described_class.call(user).find { |row| row[:topic_id] == related.id }
+    stub_const(described_class, :FRESH_LIMIT, 1) do
+      penalized = described_class.call(user).find { |row| row[:topic_id] == related.id }
+      expect(penalized[:source]).to eq("fresh")
+      store_inventory(user.id, inventory.merge(candidates: personal_candidates))
+      unpenalized = described_class.call(user).find { |row| row[:topic_id] == related.id }
 
-    expect(penalized[:score]).to be < unpenalized[:score]
+      expect(penalized[:score]).to be < unpenalized[:score]
+    end
   end
 
   it "keeps serving an older pool after refresh fails without extending its expiry" do
@@ -213,7 +241,34 @@ RSpec.describe PersonalizedFeed::Feed::Build do
       snapshot[:rows],
     )
     next_visit = PersonalizedFeed::Feed::Snapshot.fetch(user)
-    expect(next_visit[:rows].find { |row| row[:topic_id] == related.id }[:source]).to eq("fresh")
+    expect(next_visit[:rows]).to be_empty
+  end
+
+  it "leaves an unprepared or sparse feed unpadded by Hot or generic topics" do
+    TopicHotScore.create!(topic: related, score: 1000)
+    expect(described_class.call(user)).to be_empty
+
+    store_inventory(user.id, { candidates: [{ topic_id: seed.id, score: 0.1 }] })
+    expect(described_class.call(user).map { |row| row[:topic_id] }).to eq([seed.id])
+
+    store_inventory(user.id, { candidates: [] })
+    expect(described_class.call(user)).to be_empty
+  end
+
+  it "inserts fresh exploration at most once per ten positions while personal matches remain" do
+    matches = Fabricate.times(20, :topic_with_op)
+    store_inventory(
+      user.id,
+      { candidates: matches.map { |topic| { topic_id: topic.id, score: 1.0 } } },
+    )
+
+    rows = described_class.call(user)
+
+    expect(
+      rows.select { |row| row[:source] == "semantic" }.map { |row| row[:topic_id] },
+    ).to match_array(matches.map(&:id))
+    expect(rows.each_index.select { |index| rows[index][:source] == "fresh" }).to eq([9, 19])
+    expect(rows.last[:source]).to eq("semantic")
   end
 
   it "retries feedback preparation after the floor while the pool is still warm" do
