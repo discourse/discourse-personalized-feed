@@ -77,7 +77,7 @@ A first prototype should use a small set of explainable rules:
 - Bound seed histories, co-likers, and per-user candidate contributions; avoid
   unbounded pairwise joins over all historical interactions.
 - Restrict evidence as well as output to the intended public-content scope, exclude
-  deleted/hidden posts, and preserve feedback and opt-out semantics.
+  deleted/hidden posts, and preserve feedback semantics.
 - Preserve a route for new discussions and diversify supporting seeds as well as
   categories. A graph can reproduce a narrow interest repeatedly.
 
@@ -186,7 +186,7 @@ first response is built before background preparation completes. Its snapshot do
 not automatically change when the job finishes. A genuinely new user without
 history has a separate lack-of-evidence problem that precomputation cannot solve.
 
-Prefer throttled preparation for eligible, non-opted-out users showing recent site
+Prefer throttled preparation for eligible users showing recent site
 activity over a sweep of all eligible accounts. Give actual feed requests priority
 over speculative preparation; cap dispatch and concurrency and use bounded retries
 when capacity is unavailable. Normal authenticated activity covers returning users

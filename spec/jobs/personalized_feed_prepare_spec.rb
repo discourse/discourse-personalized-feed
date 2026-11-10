@@ -8,7 +8,7 @@ RSpec.describe Jobs::PersonalizedFeedPrepare do
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
     PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
   end
 
   describe "#execute" do
@@ -63,12 +63,12 @@ RSpec.describe Jobs::PersonalizedFeedPrepare do
       expect(described_class.jobs.last["queue"]).to eq("default")
     end
 
-    it "discards a delayed retry after opting out" do
+    it "discards a delayed retry after invalidation" do
       2.times { |slot| Discourse.redis.set("pf:v5:prepare-slot:#{slot}", "occupied", ex: 120) }
       PersonalizedFeed::Feed::Scheduler.request(user)
       described_class.new.execute(described_class.jobs.first["args"].first.symbolize_keys)
       retry_args = described_class.jobs.last["args"].first.symbolize_keys
-      PersonalizedFeed::State.invalidate(user.id, opted_out: true)
+      PersonalizedFeed::State.invalidate(user.id)
 
       described_class.new.execute(retry_args)
 

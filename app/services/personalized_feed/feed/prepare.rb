@@ -22,9 +22,7 @@ module PersonalizedFeed
       LUA
 
       def self.inventory(user, model: nil)
-        unless user && PersonalizedFeed.enabled_for?(user) && !PersonalizedFeed.opted_out?(user)
-          return
-        end
+        return unless user && PersonalizedFeed.enabled_for?(user)
         value = UserState.find_by(user_id: user.id)&.inventory
         return unless value && value[:model] != "unavailable"
         value if value[:model] == (model || Source.key(user))
@@ -46,10 +44,7 @@ module PersonalizedFeed
         warm: false,
         queue_token: nil
       )
-        if !PersonalizedFeed.enabled_for?(user) || PersonalizedFeed.opted_out?(user) ||
-             !State.active?(user.id)
-          return
-        end
+        return if !PersonalizedFeed.enabled_for?(user) || !State.processing_enabled?(user.id)
         return if !revision || State.version(user.id) != revision
         source = Source.for(user)
         model = source.model_key
@@ -142,7 +137,7 @@ module PersonalizedFeed
               end
             end
           fresh = User.find_by(id: user.id)
-          return unless PersonalizedFeed.enabled_for?(fresh) && !PersonalizedFeed.opted_out?(fresh)
+          return unless PersonalizedFeed.enabled_for?(fresh)
           activity =
             TopicQuery
               .new(user)
@@ -204,7 +199,7 @@ module PersonalizedFeed
       def self.claim(user_id, generation, revision, owner, lock_key, slot, model)
         User.transaction do
           fresh = User.lock.find_by(id: user_id)
-          return unless PersonalizedFeed.enabled_for?(fresh) && !PersonalizedFeed.opted_out?(fresh)
+          return unless PersonalizedFeed.enabled_for?(fresh)
           saved = UserState.for_update(user_id)
           return if saved.new_record? ? generation.present? : saved.generation != generation
           unless State.version(user_id) == revision && Discourse.redis.get(lock_key) == owner &&
@@ -235,7 +230,7 @@ module PersonalizedFeed
       )
         User.transaction do
           fresh = User.lock.find_by(id: user_id)
-          return unless PersonalizedFeed.enabled_for?(fresh) && !PersonalizedFeed.opted_out?(fresh)
+          return unless PersonalizedFeed.enabled_for?(fresh)
           saved = UserState.find_by(user_id: user_id)
           return unless saved && saved.generation == generation && saved.preparation_token == owner
           unless State.version(user_id) == revision && Discourse.redis.get(lock_key) == owner &&

@@ -28,12 +28,10 @@ for (const mobile of [false, true]) {
           helper.response({
             recommendation_method: "semantic",
             preparation_status: "ready",
-            personalization_disabled: false,
           })
         );
         server.get("/personalized-feed/preferences.json", () =>
           helper.response({
-            personalization_disabled: false,
             embeddings_available: true,
             seeds: [],
           })

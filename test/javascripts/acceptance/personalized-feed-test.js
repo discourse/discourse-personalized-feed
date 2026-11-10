@@ -12,7 +12,6 @@ import DiscoveryFixtures from "discourse/tests/fixtures/discovery-fixtures";
 import { acceptance } from "discourse/tests/helpers/qunit-helpers";
 
 let feedback;
-let disabled;
 let issuedTopic;
 let embeddingsAvailable;
 let statusRequests;
@@ -35,7 +34,6 @@ function setupFeed(needs) {
   needs.settings({ personalized_feed_enabled: true });
   needs.hooks.beforeEach(() => {
     feedback = null;
-    disabled = false;
     embeddingsAvailable = true;
     statusRequests = 0;
     events = [];
@@ -102,7 +100,6 @@ function setupFeed(needs) {
       return helper.response({
         recommendation_method: recommendationMethod,
         preparation_status: preparationStatus,
-        personalization_disabled: disabled,
       });
     });
     server.get("/personalized-feed/preferences.json", () => {
@@ -112,7 +109,6 @@ function setupFeed(needs) {
       return helper.response({
         recommendation_method: recommendationMethod,
         preparation_status: preparationStatus,
-        personalization_disabled: disabled,
         embeddings_available: embeddingsAvailable,
         seeds: [
           {
@@ -128,11 +124,6 @@ function setupFeed(needs) {
       return failPrepare
         ? helper.response(500, { errors: ["Preparation unavailable"] })
         : helper.response(204, null);
-    });
-    server.put("/personalized-feed/opt-out", (request) => {
-      disabled =
-        new URLSearchParams(request.requestBody).get("disabled") === "true";
-      return helper.response({ success: "OK" });
     });
   });
 }
@@ -224,9 +215,8 @@ acceptance("Personalized feed", function (needs) {
       .includesText("likes shared across discussions that interest you");
     assert.strictEqual(statusRequests, 1);
     await triggerKeyEvent(document.activeElement, "keydown", "Escape");
-    await click(".personalized-feed-tune");
-    assert.dom(".personalized-feed-preferences .alert-info").doesNotExist();
-    assert.dom(".personalized-feed-preferences").doesNotIncludeText("popular");
+    assert.dom(".personalized-feed-tune").doesNotExist();
+    assert.dom(".personalized-feed-preferences").doesNotExist();
   });
 
   test("shows unavailable recommendations without a generic topic list", async function (assert) {
@@ -242,20 +232,6 @@ acceptance("Personalized feed", function (needs) {
       .dom(".personalized-feed-preparation a")
       .hasAttribute("href", "/latest");
     assert.strictEqual(statusRequests, 1);
-  });
-
-  test("distinguishes opting out from unavailable recommendations", async function (assert) {
-    disabled = true;
-    embeddingsAvailable = false;
-    emptyFeed = true;
-    preparationStatus = "disabled";
-    await visit("/personalized");
-    assert
-      .dom(".personalized-feed-preparation")
-      .includesText("Personalization is off");
-    assert
-      .dom(".personalized-feed-preparation")
-      .doesNotIncludeText("unavailable");
   });
 
   test("keeps an existing feed usable when status cannot be loaded", async function (assert) {
@@ -413,14 +389,14 @@ acceptance("Personalized feed", function (needs) {
     assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
   });
 
-  test("lets a user exclude and restore evidence and toggle personalization", async function (assert) {
+  test("lets a user exclude and restore evidence", async function (assert) {
     await visit("/personalized");
     await click(".personalized-feed-tune");
     const toggle = ".personalized-feed-preferences [role='switch']";
     const seed = ".personalized-feed-preferences__seed";
     const seedAction = ".personalized-feed-preferences__seed-action";
 
-    assert.dom(toggle).hasAttribute("aria-checked", "true");
+    assert.dom(toggle).doesNotExist();
     assert.dom(seed).includesText("A discussion I read");
     assert
       .dom(seedAction)
@@ -437,19 +413,6 @@ acceptance("Personalized feed", function (needs) {
     assert.strictEqual(feedback.mode, "restore_seed");
     assert.dom(".personalized-feed-preferences__seed-status").doesNotExist();
     assert.dom(seedAction).hasText("Exclude");
-
-    await click(toggle);
-    assert.true(disabled);
-    assert.dom(toggle).hasAttribute("aria-checked", "false");
-    assert.dom(seed).doesNotExist();
-    assert
-      .dom(".personalized-feed-preferences")
-      .includesText("Your Discourse reading history is unchanged");
-
-    await click(toggle);
-    assert.false(disabled);
-    assert.dom(toggle).hasAttribute("aria-checked", "true");
-    assert.dom(seed).exists();
 
     await click(".personalized-feed-preferences__done");
     assert.dom(".personalized-feed-preferences").doesNotExist();

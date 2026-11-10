@@ -4,7 +4,7 @@ module PersonalizedFeed
     class RecordReading
       BUFFER = DiscourseRedis::EvalHelper.new <<~LUA
         if redis.call('hget', KEYS[1], 'enabled') ~= '1' then return 0 end
-        if tonumber(redis.call('hget', KEYS[1], 'active_until') or '0') <= tonumber(ARGV[1]) then return 0 end
+        if tonumber(redis.call('hget', KEYS[1], 'processing_enabled_until') or redis.call('hget', KEYS[1], 'active_until') or '0') <= tonumber(ARGV[1]) then return 0 end
         local pending = cjson.decode(redis.call('hget', KEYS[2], 'data') or '{}')
         local topic = ARGV[2]
         local entry = pending[topic] or {msecs = 0, at = 0}

@@ -8,7 +8,7 @@ RSpec.describe PersonalizedFeed do
     PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
   end
 
   it "uses explicit more-like-this independently of the inferred profile" do

@@ -12,15 +12,15 @@ training, or inference in a feed request. Ranking quality remains experimental.
    to empty and does not grant feed access. Other eligible users use Discourse AI embeddings.
 4. Open `/personalized` or **For you**. Existing reading, likes and replies can seed either
    method; collaborative users need not click Like themselves or configure embeddings.
-5. Rows offer more/less like this and dismissal with Undo. **Tune your feed** supports
-   evidence exclusion/restoration and opt-out.
+5. Rows offer more/less like this and dismissal with Undo. In embedding mode, **Tune your feed**
+   supports evidence exclusion/restoration. Shared-like mode hides this control.
 
 Hot supplies neither candidates nor a ranking boost. Recent-topic exploration can fill every
 tenth position while personalized candidates remain; it never pads an otherwise empty feed.
 Empty first visits distinguish preparation, missing history, no matches, unavailable embeddings,
 and failure. Pending empty lists poll for up to 30 seconds and refresh once when ready; populated
 lists and pagination stay stable. Retry and Latest navigation provide an exit from a delayed or
-failed preparation. Opted-out users see an explicit state and can navigate to Latest.
+failed preparation.
 
 Changing recommendation groups invalidates reuse of the previous method's pool and pagination
 snapshots. Collaborative retrieval never silently falls back to embeddings.
@@ -67,11 +67,11 @@ extend retention. Database cleanup retires expired pools independently of their 
 profiles. Pools saved before the retention change keep their existing expiry until preparation
 succeeds again; expired or cleared pools are not restored.
 
-Reading collection requires activation by a feed visit or dispatched preparation within the
+Reading collection requires processing to have been enabled by a feed visit or dispatched preparation within the
 preceding 24 hours. Merely belonging to an allowed group does not start collection. Reading callbacks update a capped Redis buffer; they
 perform no plugin SQL write and enqueue no job. Existing core read tracking remains unchanged.
 
-Normal authenticated site activity offers eligible, non-opted-out users for preparation. A
+Normal authenticated site activity offers eligible users for preparation. A
 site-wide pending set holds at most 500 IDs for an hour; an hourly cooldown index holds at most
 2,000 IDs. Each minute the dispatcher examines at most ten IDs and queues at most one low-priority
 warm job, with only one outstanding warm lease. It skips users with usable current pools or an
@@ -111,10 +111,7 @@ the archive. These counters start at rollout, without historical reconstruction.
 
 - Public categories only, with current visibility, mutes, exclusions and dismissal checked at
   delivery. Buffered IDs are filtered before becoming profile evidence or recommendation seeds.
-- Opt-out clears buffered activity and inferred profile, invalidates prepared results and
-  snapshots, and prevents in-flight work from republishing them. Explicit feedback persists.
-- Core Discourse reading history is unchanged. Re-enabling can bootstrap from it again.
-- Aggregate empty-visit diagnostics still operate when personalization is disabled; method comparison excludes opted-out visits.
+- Core Discourse reading history is unchanged.
 - Redis loss can discard unprocessed reading, exposure state and snapshots; saved profiles and
   recommendation pools survive. Expired/evicted snapshots require a fresh feed visit.
 - Existing embedding generation/provider configuration remains Discourse AI's responsibility;
@@ -122,14 +119,17 @@ the archive. These counters start at rollout, without historical reconstruction.
 
 ## Upgrade from earlier PR #9 prototypes
 
+The former per-user personalization opt-out is no longer supported. Stored opt-out flags are
+ignored; eligible users can receive recommendations again.
+
 Post-deployment migrations remove both the original named-interest catalog and the later
 reading/session/event ledgers. This is intentional replacement, not historical data conversion.
-Back up prototype data before migrating if you need it. Durable topic feedback and the user's
-opt-out preference are retained. Previous short-lived caches expire naturally.
+Back up prototype data before migrating if you need it. Durable topic feedback is retained.
+Previous short-lived caches expire naturally.
 
 The Postgres/Redis split uses a new Redis user-state namespace. Old transient state expires
 naturally; inferred profiles and pools rebuild on demand into Postgres. Existing explicit
-feedback and opt-out choices remain in their database records. Daily metrics begin with the
+feedback remains in its database records. Daily metrics begin with the
 counter history available to the new reporting job; missing history is not reconstructed.
 
 See [architecture](docs/architecture.md), [release gates](docs/roadmap.md), and

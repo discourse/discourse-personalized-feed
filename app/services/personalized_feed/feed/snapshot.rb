@@ -97,7 +97,7 @@ module PersonalizedFeed
           end
           return snapshot
         end
-        State.activate(user)
+        State.enable_processing(user)
         revision = State.version(user.id)
         token = SecureRandom.hex(16)
         personalized_candidate_ids = []
@@ -109,7 +109,7 @@ module PersonalizedFeed
           personalized_candidate_ids:,
           version: Build::VERSION,
           model: Source.key(user),
-          method: PersonalizedFeed.opted_out?(user) ? nil : Source.kind(user),
+          method: Source.kind(user),
           created_at: Time.current.to_i,
           issued: {
           },

@@ -3,7 +3,7 @@
 -- Empty visits are readiness/coverage diagnostics, not failed impressions.
 -- Group selection is not randomized. These totals do not establish causal lift.
 -- Exposures and opens are attributed to the method of the issued snapshot.
--- Opted-out visits are excluded. Unflushed Redis increments are not included.
+-- Unflushed Redis increments are not included.
 SELECT
   metrics.day,
   comparison.method,

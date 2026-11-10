@@ -5,11 +5,5 @@ SELECT
   COUNT(*) FILTER (WHERE dismissed) AS current_dismissals,
   COUNT(*) FILTER (WHERE affinity = 1) AS current_more_like_this,
   COUNT(*) FILTER (WHERE affinity = -1) AS current_less_like_this,
-  COUNT(*) FILTER (WHERE excluded_seed) AS current_excluded_seeds,
-  (
-    SELECT COUNT(DISTINCT user_id)
-    FROM user_custom_fields
-    WHERE name = 'personalized_feed_opted_out'
-      AND value = 't'
-  ) AS currently_opted_out_users
+  COUNT(*) FILTER (WHERE excluded_seed) AS current_excluded_seeds
 FROM personalized_feed_feedback

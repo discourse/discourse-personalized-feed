@@ -13,7 +13,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     expect { described_class.enqueue(user) }.not_to change {
       Jobs::PersonalizedFeedPrepare.jobs.size
     }
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
     expect { 10.times { described_class.enqueue(user) } }.to change {
       Jobs::PersonalizedFeedPrepare.jobs.size
     }.by(1)
@@ -29,7 +29,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
   end
 
   it "does not run concurrently for the same user or beyond the instance budget" do
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
     PersonalizedFeed::Activity::Seeds.expects(:profile).never
     Discourse.redis.set("pf:v5:prepare:#{user.id}", "other", ex: 120)
     described_class.call(user)
@@ -41,7 +41,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
   end
 
   it "keeps the request floor when instance capacity is exhausted" do
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
     described_class.enqueue(user)
     2.times { |i| Discourse.redis.set("pf:v5:prepare-slot:#{i}", "other", ex: 120) }
     described_class.call(user)
@@ -51,7 +51,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
   end
 
   it "consumes the coalesced buffer once, retaining increments arriving during retrieval" do
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
     PersonalizedFeed::Activity::RecordReading.call(
       user_id: user.id,
       topic_id: topic.id,
@@ -78,8 +78,8 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     expect(PersonalizedFeed::UserState.find_by(user_id: user.id).bootstrapped).to eq(true)
   end
 
-  it "cannot publish after a concurrent opt-out or cache eviction" do
-    PersonalizedFeed::State.activate(user)
+  it "cannot publish after a concurrent invalidation" do
+    PersonalizedFeed::State.enable_processing(user)
     PersonalizedFeed::Activity::RecordReading.call(
       user_id: user.id,
       topic_id: topic.id,
@@ -88,7 +88,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     PersonalizedFeed::Semantic::Neighbors
       .stubs(:call)
       .with do
-        PersonalizedFeed::State.invalidate(user.id, opted_out: true)
+        PersonalizedFeed::State.invalidate(user.id)
         true
       end
       .returns([topic.id])
@@ -97,7 +97,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     expect(PersonalizedFeed::UserState.find_by(user_id: user.id)&.profile.presence).to be_nil
   end
   it "fences publication after worker lease loss without releasing another owner's lock" do
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
     PersonalizedFeed::Activity::RecordReading.call(
       user_id: user.id,
       topic_id: topic.id,
@@ -117,7 +117,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
   end
 
   it "retains published candidates for two weeks and rejects expired or mismatched models" do
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
     described_class.call(user)
     inventory = described_class.inventory(user)
     expect(inventory).to be_present
@@ -139,7 +139,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
   end
 
   it "preserves a usable pool across feedback while fencing an in-flight publication" do
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
     previous_inventory = { candidates: [], model: "test-model", prepared_at: 1.hour.ago.to_i }
     store_inventory(user.id, previous_inventory)
     PersonalizedFeed::Activity::RecordReading.call(
@@ -168,7 +168,7 @@ RSpec.describe PersonalizedFeed::State do
     PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
-    described_class.activate(user)
+    described_class.enable_processing(user)
   end
 
   it "expires transient state independently rather than retaining it for the profile lifetime" do
@@ -184,7 +184,7 @@ RSpec.describe PersonalizedFeed::State do
     snapshot = PersonalizedFeed::Feed::Snapshot.fetch(user)
     old_revision = described_class.version(user.id)
     Discourse.redis.del(described_class.key(user.id))
-    described_class.activate(user)
+    described_class.enable_processing(user)
     expect(described_class.version(user.id)).not_to eq(old_revision)
     expect { PersonalizedFeed::Feed::Snapshot.fetch(user, snapshot[:token]) }.to raise_error(
       Discourse::NotFound,

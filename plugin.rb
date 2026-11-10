@@ -9,14 +9,9 @@
 enabled_site_setting :personalized_feed_enabled
 module ::PersonalizedFeed
   PLUGIN_NAME = "discourse-personalized-feed"
-  OPTED_OUT_FIELD = "personalized_feed_opted_out"
   def self.enabled_for?(user)
     SiteSetting.personalized_feed_enabled && user &&
       user.in_any_groups?(SiteSetting.personalized_feed_allowed_groups_map)
-  end
-
-  def self.opted_out?(user)
-    !!user&.custom_fields&.[](OPTED_OUT_FIELD)
   end
 end
 require_relative "lib/personalized_feed/engine"
@@ -55,7 +50,6 @@ after_initialize do
     "discourse-personalized-feed",
     use_new_show_route: true,
   )
-  register_user_custom_field_type(PersonalizedFeed::OPTED_OUT_FIELD, :boolean)
   reloadable_patch do
     Topic.prepend(PersonalizedFeed::TopicExtension)
     TopicQuery.prepend(PersonalizedFeed::TopicQueryExtension)
