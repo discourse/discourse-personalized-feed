@@ -7,6 +7,7 @@ import getURL from "discourse/lib/get-url";
 import DButton from "discourse/ui-kit/d-button";
 import DConditionalLoadingSpinner from "discourse/ui-kit/d-conditional-loading-spinner";
 import DEmptyState from "discourse/ui-kit/d-empty-state";
+import DNativeSelect from "discourse/ui-kit/d-native-select";
 import { i18n } from "discourse-i18n";
 
 export default <template>
@@ -26,6 +27,31 @@ export default <template>
       </section>
     </:navigation>
     <:list>
+      {{#if @controller.canChooseMethod}}
+        <div class="personalized-feed-method">
+          <label for="personalized-feed-method">{{i18n
+              "personalized_feed.method.label"
+            }}</label>
+          <DNativeSelect
+            id="personalized-feed-method"
+            @value={{@controller.recommendationMethod}}
+            @includeNone={{false}}
+            @onChange={{@controller.selectMethod}}
+            disabled={{@controller.switchingMethod}}
+            as |select|
+          >
+            <select.Option @value="collaborative">{{i18n
+                "personalized_feed.method.collaborative"
+              }}</select.Option>
+            <select.Option @value="semantic">{{i18n
+                "personalized_feed.method.semantic"
+              }}</select.Option>
+          </DNativeSelect>
+          <p class="personalized-feed-method__description">{{i18n
+              "personalized_feed.method.description"
+            }}</p>
+        </div>
+      {{/if}}
       {{#if @controller.personalizedFeedTracker.lastDismissed}}
         <div class="alert alert-info personalized-feed-undo" role="status">
           {{i18n "personalized_feed.dismissed"}}

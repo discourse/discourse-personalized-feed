@@ -93,14 +93,13 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     expect(described_class.call(user).none? { |r| r[:source] == "semantic" }).to eq(true)
   end
 
-  it "discards an in-flight semantic preparation when group membership changes its source" do
+  it "discards an in-flight semantic preparation when the site default changes its source" do
     collaborative_group = Fabricate(:group)
-    SiteSetting.personalized_feed_collaborative_groups = collaborative_group.id.to_s
     PersonalizedFeed::Feedback.create!(user:, topic: seed, affinity: 1)
     PersonalizedFeed::Semantic::Neighbors
       .stubs(:call)
       .with do
-        collaborative_group.add(user)
+        SiteSetting.personalized_feed_default_method = "collaborative"
         true
       end
       .returns([related.id])

@@ -170,10 +170,8 @@ module PersonalizedFeed
         saved = UserState.find_by(user_id: user.id)
         model = Source.key(user)
         return if model == "unavailable"
-        if saved&.model == model && saved&.prepared_at &&
-             saved.prepared_at + Prepare::INTERVAL > Time.current
-          return
-        end
+        inventory = Prepare.inventory(user, model:)
+        return if inventory && inventory[:prepared_at] > Prepare::INTERVAL.ago.to_i
         token = SecureRandom.hex(16)
         unless State.execute(
                  REQUEST,

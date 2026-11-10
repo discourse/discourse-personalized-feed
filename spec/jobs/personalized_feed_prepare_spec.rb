@@ -80,7 +80,7 @@ RSpec.describe Jobs::PersonalizedFeedPrepare do
     it "discards queued work from a previous recommendation method" do
       PersonalizedFeed::Feed::Scheduler.request(user)
       args = described_class.jobs.first["args"].first.symbolize_keys
-      SiteSetting.personalized_feed_collaborative_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
+      SiteSetting.personalized_feed_default_method = "collaborative"
 
       described_class.new.execute(args)
       expect(PersonalizedFeed::UserState.find_by(user:)&.inventory).to be_nil

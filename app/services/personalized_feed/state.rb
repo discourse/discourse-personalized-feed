@@ -127,6 +127,7 @@ module PersonalizedFeed
         durable.generation = SecureRandom.hex(16)
         durable.preparation_token = ""
         durable.preparation_needed = true
+        durable.alternate_inventory = {}
         unless retain_inventory
           durable.candidates = []
           durable.inventory_expires_at = nil

@@ -190,3 +190,17 @@
 .personalized-feed-admin__methods {
   grid-template-columns: repeat(6, minmax(max-content, 1fr));
 }
+
+.personalized-feed-method {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5em;
+  margin-bottom: 1em;
+
+  &__description {
+    flex-basis: 100%;
+    color: var(--primary-medium);
+    margin: 0;
+  }
+}

@@ -8,6 +8,11 @@ en:
     personalized_feed:
       title: "For you"
       nav_title: "Discover discussions for you"
+      method:
+        label: "Recommendations"
+        collaborative: "Like-based"
+        semantic: "Semantic"
+        description: "Like-based finds topics liked by people who liked similar topics. Semantic finds topics with similar content to your interests."
       tune: "Tune your feed"
       options: "Feed options for %{title}"
       why: "Why this topic?"

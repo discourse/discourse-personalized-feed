@@ -17,12 +17,16 @@ module Jobs
           )
         if result == :busy
           retried = PersonalizedFeed::Feed::Scheduler.retry(args)
-          PersonalizedFeed::Feed::Scheduler.failed(args) unless retried
+          unless retried
+            PersonalizedFeed::Feed::Scheduler.failed(args)
+            PersonalizedFeed::Feed::Source.notify(user)
+          end
         end
       end
       PersonalizedFeed::Feed::Scheduler.finish(args) unless retried
     rescue StandardError => error
       PersonalizedFeed::Feed::Scheduler.failed(args)
+      PersonalizedFeed::Feed::Source.notify(user) if user
       Discourse.cache.write(
         "pf:health",
         { last_error: error.class.name, failed_at: Time.current },

@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 PersonalizedFeed::Engine.routes.draw do
   get "/personalized-feed/preferences" => "preferences#index"
+  put "/personalized-feed/preferences" => "preferences#update"
   get "/personalized-feed/status" => "preferences#status"
   post "/personalized-feed/prepare" => "preferences#prepare"
   post "/personalized-feed/events" => "interactions#events"
