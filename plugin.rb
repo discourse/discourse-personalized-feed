@@ -17,6 +17,8 @@ end
 require_relative "lib/personalized_feed/engine"
 register_asset "stylesheets/common/personalized-feed.scss"
 register_svg_icon "wand-magic-sparkles"
+register_svg_icon "sliders"
+register_svg_icon "circle-info"
 
 # Cleanup must also run while the plugin is disabled.
 # rubocop:disable Discourse/Plugins/UsePluginInstanceOn

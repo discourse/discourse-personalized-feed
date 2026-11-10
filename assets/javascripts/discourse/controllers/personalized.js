@@ -7,6 +7,7 @@ import { ajax } from "discourse/lib/ajax";
 import { popupAjaxError } from "discourse/lib/ajax-error";
 import BulkSelectHelper from "discourse/lib/bulk-select-helper";
 import discourseLater from "discourse/lib/later";
+import { i18n } from "discourse-i18n";
 import PersonalizedFeedPreferencesModal from "../components/personalized-feed-preferences-modal";
 
 export default class PersonalizedController extends Controller {
@@ -40,6 +41,14 @@ export default class PersonalizedController extends Controller {
 
   get canChooseMethod() {
     return this.model?.personalizedFeedPreferences?.can_choose_method;
+  }
+
+  get recommendationMethods() {
+    return ["collaborative", "semantic"].map((method) => ({
+      value: method,
+      label: i18n(`personalized_feed.method.${method}`),
+      disabled: this.switchingMethod,
+    }));
   }
 
   get recommendationMethod() {
