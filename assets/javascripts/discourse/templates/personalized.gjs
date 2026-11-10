@@ -1,57 +1,61 @@
 import { on } from "@ember/modifier";
 import DNavigation from "discourse/components/d-navigation";
+import DSegmentedControl from "discourse/components/d-segmented-control";
 import Layout from "discourse/components/discovery/layout";
 import Topics from "discourse/components/discovery/topics";
+import DTooltip from "discourse/float-kit/components/d-tooltip";
 import bodyClass from "discourse/helpers/body-class";
 import getURL from "discourse/lib/get-url";
 import DButton from "discourse/ui-kit/d-button";
 import DConditionalLoadingSpinner from "discourse/ui-kit/d-conditional-loading-spinner";
 import DEmptyState from "discourse/ui-kit/d-empty-state";
-import DNativeSelect from "discourse/ui-kit/d-native-select";
 import { i18n } from "discourse-i18n";
 
 export default <template>
   {{bodyClass "personalized-feed-page"}}
   <Layout @model={{@controller.model}}>
     <:navigation>
-      <section class="navigation-container">
+      <section class="navigation-container personalized-feed-navigation">
         <DNavigation @model={{@controller.model}} @filterMode="personalized" />
-        {{#if @controller.canTuneFeed}}
-          <DButton
-            @icon="wand-magic-sparkles"
-            @label="personalized_feed.tune"
-            @action={{@controller.tuneFeed}}
-            class="btn-default personalized-feed-tune"
-          />
-        {{/if}}
+        <div class="personalized-feed-controls">
+          {{#if @controller.canChooseMethod}}
+            <DSegmentedControl
+              class="personalized-feed-method"
+              @items={{@controller.recommendationMethods}}
+              @label="personalized_feed.method.label"
+              @name="personalized-feed-method"
+              @onSelect={{@controller.selectMethod}}
+              @value={{@controller.recommendationMethod}}
+              disabled={{@controller.switchingMethod}}
+            />
+            <DTooltip
+              class="personalized-feed-method-help"
+              @content={{i18n "personalized_feed.method.description"}}
+              @icon="circle-info"
+            >
+              <:trigger>
+                <DButton
+                  class="btn-transparent personalized-feed-method-help__button"
+                  @ariaLabel="personalized_feed.method.about"
+                  @icon="circle-info"
+                />
+              </:trigger>
+            </DTooltip>
+          {{/if}}
+          {{#if @controller.canTuneFeed}}
+            <DButton
+              class="btn-transparent personalized-feed-tune"
+              @action={{@controller.tuneFeed}}
+              @ariaLabel="personalized_feed.tune"
+              @icon="sliders"
+              @label="personalized_feed.tune_short"
+              @title="personalized_feed.tune"
+            />
+          {{/if}}
+        </div>
       </section>
     </:navigation>
     <:list>
-      {{#if @controller.canChooseMethod}}
-        <div class="personalized-feed-method">
-          <label for="personalized-feed-method">{{i18n
-              "personalized_feed.method.label"
-            }}</label>
-          <DNativeSelect
-            id="personalized-feed-method"
-            @value={{@controller.recommendationMethod}}
-            @includeNone={{false}}
-            @onChange={{@controller.selectMethod}}
-            disabled={{@controller.switchingMethod}}
-            as |select|
-          >
-            <select.Option @value="collaborative">{{i18n
-                "personalized_feed.method.collaborative"
-              }}</select.Option>
-            <select.Option @value="semantic">{{i18n
-                "personalized_feed.method.semantic"
-              }}</select.Option>
-          </DNativeSelect>
-          <p class="personalized-feed-method__description">{{i18n
-              "personalized_feed.method.description"
-            }}</p>
-        </div>
-      {{/if}}
       {{#if @controller.personalizedFeedTracker.lastDismissed}}
         <div class="alert alert-info personalized-feed-undo" role="status">
           {{i18n "personalized_feed.dismissed"}}
