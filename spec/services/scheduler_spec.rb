@@ -16,7 +16,7 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
 
       expect(Jobs::PersonalizedFeedPrepare.jobs).to be_empty
       expect(PersonalizedFeed::UserState.find_by(user:)).to be_nil
-      expect(PersonalizedFeed::State.active?(user.id)).to eq(false)
+      expect(PersonalizedFeed::State.processing_enabled?(user.id)).to eq(false)
       expect(
         Discourse.redis.exists?(PersonalizedFeed::State.transient_key(user.id, "snapshots")),
       ).to eq(false)
@@ -58,7 +58,7 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
     end
 
     it "lets an explicit retry replace a failure while coalescing active requests" do
-      PersonalizedFeed::State.activate(user)
+      PersonalizedFeed::State.enable_processing(user)
       described_class.request(user)
       args = Jobs::PersonalizedFeedPrepare.jobs.first["args"].first.symbolize_keys
       described_class.failed(args)
@@ -77,7 +77,7 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
     end
 
     it "lets an explicit retry supersede a queued request whose job was lost" do
-      PersonalizedFeed::State.activate(user)
+      PersonalizedFeed::State.enable_processing(user)
       described_class.request(user)
       Jobs::PersonalizedFeedPrepare.jobs.clear
 
@@ -97,7 +97,7 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
     end
 
     it "retries a first preparation invalidated before execution and keeps the successful preparation floor" do
-      PersonalizedFeed::State.activate(user)
+      PersonalizedFeed::State.enable_processing(user)
       described_class.request(user)
       obsolete = Jobs::PersonalizedFeedPrepare.jobs.first["args"].first.symbolize_keys
       PersonalizedFeed::State.invalidate(user.id, retain_inventory: true)
@@ -122,9 +122,9 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
       PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("unavailable")
       described_class.request(user, warm: true)
       described_class.dispatch
-      expect(PersonalizedFeed::State.active?(user.id)).to eq(false)
+      expect(PersonalizedFeed::State.processing_enabled?(user.id)).to eq(false)
 
-      PersonalizedFeed::State.activate(user)
+      PersonalizedFeed::State.enable_processing(user)
       described_class.request(user)
       expect(Jobs::PersonalizedFeedPrepare.jobs).to be_empty
     end
@@ -200,14 +200,14 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
       expect(Jobs::PersonalizedFeedPrepare.jobs.size).to eq(1)
     end
 
-    it "checks eligibility again before activation" do
+    it "checks eligibility again before enabling processing" do
       described_class.request(user, warm: true)
       SiteSetting.personalized_feed_allowed_groups = ""
 
       described_class.dispatch
 
       expect(Jobs::PersonalizedFeedPrepare.jobs).to be_empty
-      expect(PersonalizedFeed::State.active?(user.id)).to eq(false)
+      expect(PersonalizedFeed::State.processing_enabled?(user.id)).to eq(false)
     end
   end
 end

@@ -42,7 +42,7 @@ module PersonalizedFeed
       REQUEST = DiscourseRedis::EvalHelper.new <<~LUA
         if redis.call('hget', KEYS[1], 'enabled') ~= '1' then return 0 end
         local now = tonumber(ARGV[1])
-        if tonumber(redis.call('hget', KEYS[1], 'active_until') or '0') <= now then return 0 end
+        if tonumber(redis.call('hget', KEYS[1], 'processing_enabled_until') or redis.call('hget', KEYS[1], 'active_until') or '0') <= now then return 0 end
         local same_model = redis.call('hget', KEYS[1], 'requested_model') == ARGV[4]
         local queued = tonumber(redis.call('hget', KEYS[1], 'queued_until') or '0') > now
         local promotion = queued and ARGV[6] == 'demand' and redis.call('hget', KEYS[1], 'queue_kind') == 'warm'
@@ -99,7 +99,7 @@ module PersonalizedFeed
             next unless eligible?(user)
             next if Source.key(user) == "unavailable"
             next unless Prepare.refresh_needed?(user.id, Prepare.inventory(user))
-            State.activate(user)
+            State.enable_processing(user)
             queued = enqueue(user, warm: true, warm_token: token)
             break if queued
           end

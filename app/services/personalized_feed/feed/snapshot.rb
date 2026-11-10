@@ -97,7 +97,7 @@ module PersonalizedFeed
           end
           return snapshot
         end
-        State.activate(user)
+        State.enable_processing(user)
         revision = State.version(user.id)
         token = SecureRandom.hex(16)
         personalized_candidate_ids = []

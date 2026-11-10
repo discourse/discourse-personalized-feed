@@ -9,7 +9,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
     PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
     PersonalizedFeed::Semantic::Neighbors.stubs(:call).returns([])
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
   end
 
   it "retains prepared evidence after all disposable user state is lost" do
@@ -23,7 +23,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     inventory = described_class.inventory(user)
 
     PersonalizedFeed::State.clear(user.id)
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
 
     expect(described_class.inventory(user)).to eq(inventory)
     expect(PersonalizedFeed::UserState.find_by(user:).profile).to eq(saved.profile)

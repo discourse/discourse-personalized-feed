@@ -3,7 +3,7 @@ module PersonalizedFeed
   # Disposable buffers and delivery state; prepared evidence lives in UserState.
   class State
     TTL = 30.days
-    ACTIVE_FOR = 1.day
+    PROCESSING_WINDOW = 1.day
     PROFILE_LIMIT = 48
     PENDING_LIMIT = 64
     EXPOSURE_LIMIT = 200
@@ -67,9 +67,10 @@ module PersonalizedFeed
       Discourse.redis.hget(key(user_id), "revision")
     end
 
-    ACTIVATE = DiscourseRedis::EvalHelper.new <<~LUA
+    ENABLE_PROCESSING = DiscourseRedis::EvalHelper.new <<~LUA
       redis.call('hsetnx', KEYS[1], 'revision', ARGV[1])
-      redis.call('hset', KEYS[1], 'enabled', ARGV[2], 'active_until', ARGV[3])
+      redis.call('hset', KEYS[1], 'enabled', ARGV[2], 'processing_enabled_until', ARGV[3])
+      redis.call('hdel', KEYS[1], 'active_until')
       redis.call('expire', KEYS[1], ARGV[4])
     LUA
     INVALIDATE = DiscourseRedis::EvalHelper.new <<~LUA
@@ -107,14 +108,14 @@ module PersonalizedFeed
       execute(ACKNOWLEDGE, [transient_key(user_id, "batch")], [token])
     end
 
-    def self.activate(user)
+    def self.enable_processing(user)
       User.transaction do
         fresh = User.lock.find(user.id)
         raise Discourse::NotFound unless PersonalizedFeed.enabled_for?(fresh)
         execute(
-          ACTIVATE,
+          ENABLE_PROCESSING,
           [key(user.id)],
-          [SecureRandom.hex(16), "1", (Time.current + ACTIVE_FOR).to_i, TTL.to_i],
+          [SecureRandom.hex(16), "1", (Time.current + PROCESSING_WINDOW).to_i, TTL.to_i],
         )
       end
     end
@@ -140,8 +141,11 @@ module PersonalizedFeed
       end
     end
 
-    def self.active?(user_id)
-      Discourse.redis.hget(key(user_id), "active_until").to_i > Time.current.to_i
+    def self.processing_enabled?(user_id)
+      # Existing Redis windows remain valid until processing is enabled with the new field.
+      until_timestamp =
+        Discourse.redis.hmget(key(user_id), "processing_enabled_until", "active_until")
+      (until_timestamp[0] || until_timestamp[1]).to_i > Time.current.to_i
     end
   end
 end

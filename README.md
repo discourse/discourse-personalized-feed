@@ -67,7 +67,7 @@ extend retention. Database cleanup retires expired pools independently of their 
 profiles. Pools saved before the retention change keep their existing expiry until preparation
 succeeds again; expired or cleared pools are not restored.
 
-Reading collection requires activation by a feed visit or dispatched preparation within the
+Reading collection requires processing to have been enabled by a feed visit or dispatched preparation within the
 preceding 24 hours. Merely belonging to an allowed group does not start collection. Reading callbacks update a capped Redis buffer; they
 perform no plugin SQL write and enqueue no job. Existing core read tracking remains unchanged.
 

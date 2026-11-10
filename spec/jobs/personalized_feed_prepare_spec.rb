@@ -8,7 +8,7 @@ RSpec.describe Jobs::PersonalizedFeedPrepare do
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
     PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
   end
 
   describe "#execute" do

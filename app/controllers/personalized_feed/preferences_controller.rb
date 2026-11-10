@@ -32,7 +32,7 @@ module PersonalizedFeed
 
     def prepare
       RateLimiter.new(current_user, "personalized-feed-prepare", 2, 1.minute).performed!
-      State.activate(current_user)
+      State.enable_processing(current_user)
       Feed::Scheduler.request(current_user, explicit_retry: true)
       head :no_content
     end

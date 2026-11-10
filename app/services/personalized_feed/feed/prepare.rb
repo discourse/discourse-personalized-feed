@@ -44,7 +44,7 @@ module PersonalizedFeed
         warm: false,
         queue_token: nil
       )
-        return if !PersonalizedFeed.enabled_for?(user) || !State.active?(user.id)
+        return if !PersonalizedFeed.enabled_for?(user) || !State.processing_enabled?(user.id)
         return if !revision || State.version(user.id) != revision
         source = Source.for(user)
         model = source.model_key

@@ -70,7 +70,7 @@ RSpec.describe PersonalizedFeed::Semantic::Neighbors do
     user = Fabricate(:user, refresh_auto_groups: true)
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
-    PersonalizedFeed::State.activate(user)
+    PersonalizedFeed::State.enable_processing(user)
     PersonalizedFeed::Feedback.create!(user:, topic: seed, affinity: 1)
     schema = DiscourseAi::Embeddings::Schema.for(Topic)
     recent = Array.new(35) { Fabricate(:topic_with_op) }

@@ -42,8 +42,8 @@ feature/group access and submits a reading increment. Core's normal timing and r
 updates are unchanged. The access check can use core's memoized group membership; the buffer
 operation itself is one Redis script, with no SQL and no job scheduling.
 
-A user must have opened the feed or been activated by dispatched warming in the past 24 hours. The script cannot create or reactivate
-state. It accepts at most 60 seconds per callback, caps a pending topic at five minutes, and
+A user must have opened the feed or had processing enabled by dispatched warming in the past
+24 hours. The script cannot create state or enable processing. It accepts at most 60 seconds per callback, caps a pending topic at five minutes, and
 retains at most 64 recently updated topics. Pending IDs are tentative evidence: eligibility and
 privacy are checked before profile inclusion, and explicit exclusions are applied before seed
 use. The buffer is lossy by design under heavy activity and has its own 24-hour expiry.
@@ -81,7 +81,7 @@ Feed requests and explicit controls request preparation through `Feed::Scheduler
 reading callbacks never enqueue jobs. Pending warming is capped at 500 IDs, the cooldown index at
 2,000 IDs, both with one-hour expiry. The per-minute dispatcher inspects at most ten users and
 starts at most one low-priority warm job, protected by one site-wide outstanding warm lease.
-It checks current access, provider availability and whether refresh is due before activation.
+It checks current access, provider availability and whether refresh is due before enabling processing.
 Actual feed demand uses the default queue and can supersede queued warm work through a new token.
 
 Prepared pools refresh after an hour or when feedback marks preparation needed. Requests coalesce
@@ -213,8 +213,8 @@ Data Explorer can query daily totals, flush times and current prepared pools. Th
 durable user-level event history or feed-to-reading attribution. Unflushed counters and visitor
 estimates can be lost with Redis; retaining aggregates does not make collection exhaustive.
 
-Explicit dismissal, evidence exclusion and affinity remain durable SQL feedback. State activation
-and invalidation serialize against the user's row. Feedback invalidates snapshots and fences
+Explicit dismissal, evidence exclusion and affinity remain durable SQL feedback. Enabling processing
+and invalidating state serialize against the user's row. Feedback invalidates snapshots and fences
 in-flight preparation while preserving usable inventory. New builds remove positive and negative
 influence from dismissed, excluded, or ineligible seeds; penalty provenance is bounded per candidate.
 Queued/in-flight work cannot publish across a preference revision,
