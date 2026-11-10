@@ -1,7 +1,6 @@
 import {
   click,
   currentURL,
-  select,
   settled,
   triggerKeyEvent,
   visit,
@@ -146,13 +145,23 @@ acceptance("Personalized feed", function (needs) {
   test("testers switch methods at the top of the feed", async function (assert) {
     canChooseMethod = true;
     await visit("/personalized");
-    assert.dom("#personalized-feed-method").hasValue("semantic");
-    await select("#personalized-feed-method", "collaborative");
-    assert.dom("#personalized-feed-method").hasValue("collaborative");
+    assert.dom('.personalized-feed-method input[value="semantic"]').isChecked();
+    await click('.personalized-feed-method input[value="collaborative"]');
+    assert
+      .dom('.personalized-feed-method input[value="collaborative"]')
+      .isChecked();
     assert.dom(".topic-list").exists();
     assert.dom(".personalized-feed-tune").doesNotExist();
-    await select("#personalized-feed-method", "semantic");
-    assert.dom(".personalized-feed-tune").exists();
+    await click('.personalized-feed-method input[value="semantic"]');
+    assert.dom(".personalized-feed-tune").hasText("Tune");
+    assert
+      .dom(".personalized-feed-navigation .personalized-feed-controls")
+      .exists();
+    assert.dom(".personalized-feed-method__description").doesNotExist();
+    await click(".personalized-feed-method-help__button");
+    assert
+      .dom(".fk-d-tooltip__content")
+      .includesText("Like-based finds topics");
   });
 
   test("keeps reasons and feedback outside the topic heading", async function (assert) {
@@ -472,6 +481,20 @@ acceptance("Personalized feed", function (needs) {
 acceptance("Personalized feed - mobile menu", function (needs) {
   needs.mobileView();
   setupFeed(needs);
+
+  test("testers can switch methods and open the explanation on mobile", async function (assert) {
+    canChooseMethod = true;
+    await visit("/personalized");
+    await click('.personalized-feed-method input[value="collaborative"]');
+    assert
+      .dom('.personalized-feed-method input[value="collaborative"]')
+      .isChecked();
+    await click(".personalized-feed-method-help__button");
+    assert
+      .dom(".fk-d-tooltip__content")
+      .includesText("Like-based finds topics");
+    assert.dom(".personalized-feed-tune").doesNotExist();
+  });
 
   test("keeps the topic title and new badge together and opens a mobile options modal", async function (assert) {
     showNewBadge = true;
