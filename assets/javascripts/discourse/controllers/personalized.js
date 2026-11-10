@@ -35,6 +35,13 @@ export default class PersonalizedController extends Controller {
     return this.currentUser?.canManageTopic;
   }
 
+  get canTuneFeed() {
+    return (
+      this.model?.personalizedFeedPreferences?.recommendation_method ===
+      "semantic"
+    );
+  }
+
   get hasTopics() {
     return this.model?.topics?.length > 0;
   }

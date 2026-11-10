@@ -15,12 +15,14 @@ export default <template>
     <:navigation>
       <section class="navigation-container">
         <DNavigation @model={{@controller.model}} @filterMode="personalized" />
-        <DButton
-          @icon="wand-magic-sparkles"
-          @label="personalized_feed.tune"
-          @action={{@controller.tuneFeed}}
-          class="btn-default personalized-feed-tune"
-        />
+        {{#if @controller.canTuneFeed}}
+          <DButton
+            @icon="wand-magic-sparkles"
+            @label="personalized_feed.tune"
+            @action={{@controller.tuneFeed}}
+            class="btn-default personalized-feed-tune"
+          />
+        {{/if}}
       </section>
     </:navigation>
     <:list>

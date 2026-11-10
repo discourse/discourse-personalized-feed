@@ -12,8 +12,8 @@ training, or inference in a feed request. Ranking quality remains experimental.
    to empty and does not grant feed access. Other eligible users use Discourse AI embeddings.
 4. Open `/personalized` or **For you**. Existing reading, likes and replies can seed either
    method; collaborative users need not click Like themselves or configure embeddings.
-5. Rows offer more/less like this and dismissal with Undo. **Tune your feed** supports
-   evidence exclusion/restoration and opt-out.
+5. Rows offer more/less like this and dismissal with Undo. In embedding mode, **Tune your feed**
+   supports evidence exclusion/restoration and opt-out. Shared-like mode hides this control.
 
 Hot supplies neither candidates nor a ranking boost. Recent-topic exploration can fill every
 tenth position while personalized candidates remain; it never pads an otherwise empty feed.

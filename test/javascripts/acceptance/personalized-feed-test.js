@@ -224,9 +224,8 @@ acceptance("Personalized feed", function (needs) {
       .includesText("likes shared across discussions that interest you");
     assert.strictEqual(statusRequests, 1);
     await triggerKeyEvent(document.activeElement, "keydown", "Escape");
-    await click(".personalized-feed-tune");
-    assert.dom(".personalized-feed-preferences .alert-info").doesNotExist();
-    assert.dom(".personalized-feed-preferences").doesNotIncludeText("popular");
+    assert.dom(".personalized-feed-tune").doesNotExist();
+    assert.dom(".personalized-feed-preferences").doesNotExist();
   });
 
   test("shows unavailable recommendations without a generic topic list", async function (assert) {
