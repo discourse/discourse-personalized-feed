@@ -1,7 +1,6 @@
 import Component from "@glimmer/component";
 import { tracked } from "@glimmer/tracking";
 import { fn } from "@ember/helper";
-import { on } from "@ember/modifier";
 import { action } from "@ember/object";
 import { service } from "@ember/service";
 import { ajax } from "discourse/lib/ajax";
@@ -9,7 +8,6 @@ import { not, or } from "discourse/truth-helpers";
 import DButton from "discourse/ui-kit/d-button";
 import DConditionalLoadingSection from "discourse/ui-kit/d-conditional-loading-section";
 import DModal from "discourse/ui-kit/d-modal";
-import DToggleSwitch from "discourse/ui-kit/d-toggle-switch";
 import { i18n } from "discourse-i18n";
 
 export default class PersonalizedFeedPreferencesModal extends Component {
@@ -36,23 +34,6 @@ export default class PersonalizedFeedPreferencesModal extends Component {
       this.data = await ajax("/personalized-feed/preferences.json");
     } catch {
       this.error = i18n("personalized_feed.error");
-    }
-  }
-
-  @action
-  async toggle() {
-    this.error = null;
-    this.saving = true;
-    try {
-      await ajax("/personalized-feed/opt-out", {
-        type: "PUT",
-        data: { disabled: !this.data.personalization_disabled },
-      });
-      await this.load();
-    } catch {
-      this.error = i18n("personalized_feed.error");
-    } finally {
-      this.saving = false;
     }
   }
 
@@ -94,29 +75,6 @@ export default class PersonalizedFeedPreferencesModal extends Component {
           @isLoading={{not (or this.data this.error)}}
         >
           {{#if this.data}}
-            <div class="personalized-feed-preferences__setting">
-              <div>
-                <h2
-                  class="personalized-feed-preferences__setting-title"
-                  id="personalized-feed-setting-title"
-                >
-                  {{i18n "personalized_feed.personalize"}}
-                </h2>
-                <p
-                  class="personalized-feed-preferences__description"
-                  id="personalized-feed-setting-description"
-                >
-                  {{i18n "personalized_feed.personalize_description"}}
-                </p>
-              </div>
-              <DToggleSwitch
-                aria-describedby="personalized-feed-setting-description"
-                aria-labelledby="personalized-feed-setting-title"
-                disabled={{this.saving}}
-                @state={{not this.data.personalization_disabled}}
-                {{on "click" this.toggle}}
-              />
-            </div>
             {{#if this.data.personalization_disabled}}
               <p class="personalized-feed-preferences__description">
                 {{i18n "personalized_feed.disabled_description"}}

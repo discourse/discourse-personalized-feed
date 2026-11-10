@@ -103,22 +103,6 @@
     font-size: var(--font-down-1);
   }
 
-  &__setting {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--space-5);
-    padding: var(--space-4);
-    background: var(--primary-very-low);
-    border: 1px solid var(--content-border-color);
-    border-radius: var(--d-border-radius-large);
-  }
-
-  &__setting-title {
-    margin: 0 0 var(--space-1);
-    font-size: var(--font-0);
-  }
-
   &__heading {
     margin: 0 0 var(--space-2);
     font-size: var(--font-up-1);

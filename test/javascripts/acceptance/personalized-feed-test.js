@@ -129,11 +129,6 @@ function setupFeed(needs) {
         ? helper.response(500, { errors: ["Preparation unavailable"] })
         : helper.response(204, null);
     });
-    server.put("/personalized-feed/opt-out", (request) => {
-      disabled =
-        new URLSearchParams(request.requestBody).get("disabled") === "true";
-      return helper.response({ success: "OK" });
-    });
   });
 }
 
@@ -412,14 +407,14 @@ acceptance("Personalized feed", function (needs) {
     assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
   });
 
-  test("lets a user exclude and restore evidence and toggle personalization", async function (assert) {
+  test("lets a user exclude and restore evidence", async function (assert) {
     await visit("/personalized");
     await click(".personalized-feed-tune");
     const toggle = ".personalized-feed-preferences [role='switch']";
     const seed = ".personalized-feed-preferences__seed";
     const seedAction = ".personalized-feed-preferences__seed-action";
 
-    assert.dom(toggle).hasAttribute("aria-checked", "true");
+    assert.dom(toggle).doesNotExist();
     assert.dom(seed).includesText("A discussion I read");
     assert
       .dom(seedAction)
@@ -436,19 +431,6 @@ acceptance("Personalized feed", function (needs) {
     assert.strictEqual(feedback.mode, "restore_seed");
     assert.dom(".personalized-feed-preferences__seed-status").doesNotExist();
     assert.dom(seedAction).hasText("Exclude");
-
-    await click(toggle);
-    assert.true(disabled);
-    assert.dom(toggle).hasAttribute("aria-checked", "false");
-    assert.dom(seed).doesNotExist();
-    assert
-      .dom(".personalized-feed-preferences")
-      .includesText("Your Discourse reading history is unchanged");
-
-    await click(toggle);
-    assert.false(disabled);
-    assert.dom(toggle).hasAttribute("aria-checked", "true");
-    assert.dom(seed).exists();
 
     await click(".personalized-feed-preferences__done");
     assert.dom(".personalized-feed-preferences").doesNotExist();
