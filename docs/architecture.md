@@ -27,7 +27,7 @@ activity-scan metadata. Database constraints cap the profile at 48 topics and th
 candidates. Successful preparation retains the profile for 30 days and the pool for 14 days.
 Expiry is checked when reading; hourly cleanup clears expired pools independently and removes
 fully expired records. Normal browsing does not extend the database record's lifetime or write
-an activity timestamp. Explicit feedback and opt-out remain in their existing database records.
+an activity timestamp. Explicit feedback remains in its existing database records.
 
 Redis owns transient reading batches, feed snapshots, exposure state, request throttling and
 worker leases. It also caches shared semantic or collaborative neighbors. Its user state uses the `pf:v5`
@@ -81,7 +81,7 @@ Feed requests and explicit controls request preparation through `Feed::Scheduler
 reading callbacks never enqueue jobs. Pending warming is capped at 500 IDs, the cooldown index at
 2,000 IDs, both with one-hour expiry. The per-minute dispatcher inspects at most ten users and
 starts at most one low-priority warm job, protected by one site-wide outstanding warm lease.
-It checks current access, opt-out, provider availability and whether refresh is due before activation.
+It checks current access, provider availability and whether refresh is due before activation.
 Actual feed demand uses the default queue and can supersede queued warm work through a new token.
 
 Prepared pools refresh after an hour or when feedback marks preparation needed. Requests coalesce
@@ -213,11 +213,11 @@ Data Explorer can query daily totals, flush times and current prepared pools. Th
 durable user-level event history or feed-to-reading attribution. Unflushed counters and visitor
 estimates can be lost with Redis; retaining aggregates does not make collection exhaustive.
 
-Explicit dismissal, evidence exclusion and affinity remain durable SQL feedback. Opt-out and
-first activation serialize against the user's row. Feedback invalidates snapshots and fences
+Explicit dismissal, evidence exclusion and affinity remain durable SQL feedback. State activation
+and invalidation serialize against the user's row. Feedback invalidates snapshots and fences
 in-flight preparation while preserving usable inventory. New builds remove positive and negative
 influence from dismissed, excluded, or ineligible seeds; penalty provenance is bounded per candidate.
-Opt-out clears inventory, snapshots, buffered activity, and inferred evidence. Queued/in-flight work cannot publish across a preference revision, opt-out,
+Queued/in-flight work cannot publish across a preference revision,
 cache eviction/recreation, or worker lease loss. User deletion removes explicit feedback,
 the prepared database record and transient user state. Site-wide aggregate daily totals remain.
 The empty-by-default collaborative group setting selects retrieval without granting access.
@@ -253,7 +253,6 @@ Both positive and negative retrieval use the selected provider; there is no embe
 
 Daily metrics include fixed counters for semantic and collaborative visits, eligible visits, empty
 visits, first-page rows, personal contribution, exposures, opens and preparations. Snapshot method
-attribution keeps an interaction associated with the list that actually supplied it. Opted-out
-visits are excluded from method counters. Existing aggregate totals remain compatible. New counters
-start at deployment; old zero values are not reconstructed observations. Admin comparisons and the
+attribution keeps an interaction associated with the list that actually supplied it. Existing aggregate
+totals remain compatible. New counters start at deployment; old zero values are not reconstructed observations. Admin comparisons and the
 Data Explorer method query expose them, without individual event histories or a causal A/B claim.

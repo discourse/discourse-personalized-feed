@@ -16,7 +16,7 @@ On the dedicated dv container, Discourse `a75083f14a`:
 
 First-page SQL: 14 statements / 2 writes before; 15 statements / **0 writes** after.
 Second-page SQL: 7 statements / 1 write before; 7 statements / **0 writes** after.
-The extra first-page read serializes activation with opt-out; it is not a write to the user row.
+The extra first-page read serializes activation with state invalidation; it is not a write to the user row.
 
 The reading-buffer service changed from 6 SQL statements (including an upsert) to **zero SQL**,
 no enqueue, and one atomic Redis buffer operation. The latest three local samples were

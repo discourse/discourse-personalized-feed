@@ -77,15 +77,13 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     expect(described_class.call(user).find { |r| r[:topic_id] == related.id }[:score]).to be < base
   end
 
-  it "does not publish an in-flight preparation after opt-out" do
+  it "does not publish an in-flight preparation after invalidation" do
     PersonalizedFeed::Activity::Seeds.stubs(:call).returns([{ topic_id: seed.id, weight: 1.0 }])
     old_revision = PersonalizedFeed::State.version(user.id)
     PersonalizedFeed::Semantic::Neighbors
       .stubs(:call)
       .with do
-        user.custom_fields[PersonalizedFeed::OPTED_OUT_FIELD] = true
-        user.save_custom_fields
-        PersonalizedFeed::State.invalidate(user.id, opted_out: true)
+        PersonalizedFeed::State.invalidate(user.id)
         true
       end
       .returns([related.id])

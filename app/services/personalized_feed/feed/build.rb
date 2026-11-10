@@ -6,10 +6,8 @@ module PersonalizedFeed
       LIMIT = 300
       FRESH_LIMIT = 50
       def self.call(user)
-        inventory = PersonalizedFeed.opted_out?(user) ? nil : Prepare.inventory(user)
-        if !PersonalizedFeed.opted_out?(user) && Prepare.refresh_needed?(user.id, inventory)
-          Prepare.enqueue(user)
-        end
+        inventory = Prepare.inventory(user)
+        Prepare.enqueue(user) if Prepare.refresh_needed?(user.id, inventory)
         return [] unless inventory
         personalized = candidates(user, inventory)
         recommended =

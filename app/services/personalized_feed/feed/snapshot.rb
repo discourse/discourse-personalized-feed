@@ -109,7 +109,7 @@ module PersonalizedFeed
           personalized_candidate_ids:,
           version: Build::VERSION,
           model: Source.key(user),
-          method: PersonalizedFeed.opted_out?(user) ? nil : Source.kind(user),
+          method: Source.kind(user),
           created_at: Time.current.to_i,
           issued: {
           },

@@ -309,37 +309,27 @@ RSpec.describe "Activity-based personalized topic list" do
     expect(response.status).to eq(404)
   end
 
-  it "deletes reading evidence and invalidates snapshots on opt-out" do
+  it "serves recommendations and captures reading despite a legacy per-user opt-out" do
+    user.custom_fields["personalized_feed_opted_out"] = true
+    user.save_custom_fields
+    Discourse.redis.hset(PersonalizedFeed::State.key(user.id), "enabled", "0")
     PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
     store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0 }] })
-    PersonalizedFeed::State.activate(user)
+
+    get "/personalized.json"
+
+    expect(response.status).to eq(200)
+    expect(topics.map { |row| row["id"] }).to include(topic.id)
     PersonalizedFeed::Activity::RecordReading.call(
       user_id: user.id,
       topic_id: topic.id,
       msecs: 30_000,
     )
-    token = PersonalizedFeed::Feed::Snapshot.fetch(user)[:token]
-    PersonalizedFeed::Feed::Snapshot.issue(user.id, token, [topic.id])
-    PersonalizedFeed::Feed::Snapshot.events(
-      user.id,
-      [{ topic_id: topic.id, snapshot: token, kind: "exposed" }],
-    )
-    expect(PersonalizedFeed::State.read(user.id, "exposures", {})).to be_present
-    Discourse.redis.set("pf:v4:user:#{user.id}", "legacy evidence")
-    put "/personalized-feed/opt-out.json", params: { disabled: true }
-    expect(response.status).to eq(200)
-    expect(PersonalizedFeed::State.read(user.id, "pending", {})).to be_empty
-    expect(PersonalizedFeed::State.read(user.id, "exposures", {})).to be_empty
-    expect(Discourse.redis.exists?("pf:v4:user:#{user.id}")).to eq(false)
-    get "/personalized.json", params: { snapshot: token }
-    expect(response.status).to eq(404)
-    get "/personalized-feed/preferences.json"
-    expect(response.parsed_body["personalization_disabled"]).to eq(true)
-    expect(response.parsed_body["seeds"]).to be_empty
-    put "/personalized-feed/opt-out.json", params: { disabled: false }
-    expect(response.status).to eq(200)
-    expect(PersonalizedFeed.opted_out?(user.reload)).to eq(false)
+    expect(PersonalizedFeed::State.read(user.id, "pending", {})).to be_present
+    get "/personalized-feed/status.json"
+    expect(response.parsed_body["preparation_status"]).to eq("ready")
   end
+
   it "rejects malformed and oversized event batches" do
     post "/personalized-feed/events.json", params: { events: ["not-an-event"] }
     expect(response.status).to eq(400)

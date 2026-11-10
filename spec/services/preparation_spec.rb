@@ -78,7 +78,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     expect(PersonalizedFeed::UserState.find_by(user_id: user.id).bootstrapped).to eq(true)
   end
 
-  it "cannot publish after a concurrent opt-out or cache eviction" do
+  it "cannot publish after a concurrent invalidation" do
     PersonalizedFeed::State.activate(user)
     PersonalizedFeed::Activity::RecordReading.call(
       user_id: user.id,
@@ -88,7 +88,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     PersonalizedFeed::Semantic::Neighbors
       .stubs(:call)
       .with do
-        PersonalizedFeed::State.invalidate(user.id, opted_out: true)
+        PersonalizedFeed::State.invalidate(user.id)
         true
       end
       .returns([topic.id])

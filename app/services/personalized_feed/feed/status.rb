@@ -7,9 +7,7 @@ module PersonalizedFeed
         model = Source.key(user)
         inventory = Prepare.inventory(user, model:)
         status =
-          if PersonalizedFeed.opted_out?(user)
-            "disabled"
-          elsif model == "unavailable"
+          if model == "unavailable"
             "unavailable"
           elsif inventory
             candidates = Build.candidates(user, inventory)

@@ -87,11 +87,7 @@ RSpec.describe PersonalizedFeed::Activity::RecordReading do
     )
   end
 
-  it "does not resurrect a buffer after opt-out, deletion, or master disable" do
-    PersonalizedFeed::State.activate(user)
-    PersonalizedFeed::State.invalidate(user.id, opted_out: true)
-    described_class.call(user_id: user.id, topic_id: topic.id, msecs: 30_000)
-    expect(buffer).to be_empty
+  it "does not resurrect a buffer after deletion or master disable" do
     Discourse.redis.del(PersonalizedFeed::State.key(user.id))
     described_class.call(user_id: user.id, topic_id: topic.id, msecs: 30_000)
     expect(buffer).to be_empty

@@ -58,17 +58,10 @@ RSpec.describe PersonalizedFeed::PreferencesController do
       expect(response.parsed_body["preparation_status"]).to eq("no_matches")
     end
 
-    it "reports unavailable semantic retrieval and explicit opt-out separately" do
+    it "reports unavailable semantic retrieval" do
       SiteSetting.ai_embeddings_enabled = false
       get "/personalized-feed/preferences.json"
       expect(response.parsed_body["preparation_status"]).to eq("unavailable")
-
-      put "/personalized-feed/opt-out.json", params: { disabled: true }
-      get "/personalized-feed/preferences.json"
-      expect(response.parsed_body).to include(
-        "preparation_status" => "disabled",
-        "personalization_disabled" => true,
-      )
     end
 
     it "reports failed preparation instead of leaving the reader waiting indefinitely" do
@@ -183,7 +176,7 @@ RSpec.describe PersonalizedFeed::PreferencesController do
       expect(response.status).to eq(403)
     end
 
-    it "queues preparation once and respects opt-out" do
+    it "coalesces repeated preparation requests" do
       sign_in(user)
       PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
 
@@ -194,12 +187,6 @@ RSpec.describe PersonalizedFeed::PreferencesController do
       expect { post "/personalized-feed/prepare.json" }.not_to change {
         Jobs::PersonalizedFeedPrepare.jobs.size
       }
-
-      put "/personalized-feed/opt-out.json", params: { disabled: true }
-      expect { post "/personalized-feed/prepare.json" }.not_to change {
-        Jobs::PersonalizedFeedPrepare.jobs.size
-      }
-      expect(response.status).to eq(204)
     end
   end
 
@@ -220,7 +207,6 @@ RSpec.describe PersonalizedFeed::PreferencesController do
         "recommendation_method" => "semantic",
         "preparation_status" => "pending",
         "prepared_at" => nil,
-        "personalization_disabled" => false,
       )
     end
   end

@@ -48,9 +48,6 @@ export default class PersonalizedController extends Controller {
 
   get preparationStatus() {
     const preferences = this.model?.personalizedFeedPreferences;
-    if (preferences?.personalization_disabled) {
-      return "disabled";
-    }
     if (this.preparationFailed || !preferences) {
       return "failed";
     }

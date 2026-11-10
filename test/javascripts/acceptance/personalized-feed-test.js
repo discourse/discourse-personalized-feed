@@ -12,7 +12,6 @@ import DiscoveryFixtures from "discourse/tests/fixtures/discovery-fixtures";
 import { acceptance } from "discourse/tests/helpers/qunit-helpers";
 
 let feedback;
-let disabled;
 let issuedTopic;
 let embeddingsAvailable;
 let statusRequests;
@@ -35,7 +34,6 @@ function setupFeed(needs) {
   needs.settings({ personalized_feed_enabled: true });
   needs.hooks.beforeEach(() => {
     feedback = null;
-    disabled = false;
     embeddingsAvailable = true;
     statusRequests = 0;
     events = [];
@@ -102,7 +100,6 @@ function setupFeed(needs) {
       return helper.response({
         recommendation_method: recommendationMethod,
         preparation_status: preparationStatus,
-        personalization_disabled: disabled,
       });
     });
     server.get("/personalized-feed/preferences.json", () => {
@@ -112,7 +109,6 @@ function setupFeed(needs) {
       return helper.response({
         recommendation_method: recommendationMethod,
         preparation_status: preparationStatus,
-        personalization_disabled: disabled,
         embeddings_available: embeddingsAvailable,
         seeds: [
           {
@@ -236,20 +232,6 @@ acceptance("Personalized feed", function (needs) {
       .dom(".personalized-feed-preparation a")
       .hasAttribute("href", "/latest");
     assert.strictEqual(statusRequests, 1);
-  });
-
-  test("distinguishes opting out from unavailable recommendations", async function (assert) {
-    disabled = true;
-    embeddingsAvailable = false;
-    emptyFeed = true;
-    preparationStatus = "disabled";
-    await visit("/personalized");
-    assert
-      .dom(".personalized-feed-preparation")
-      .includesText("Personalization is off");
-    assert
-      .dom(".personalized-feed-preparation")
-      .doesNotIncludeText("unavailable");
   });
 
   test("keeps an existing feed usable when status cannot be loaded", async function (assert) {

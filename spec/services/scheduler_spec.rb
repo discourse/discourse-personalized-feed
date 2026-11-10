@@ -45,17 +45,12 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
       expect(PersonalizedFeed::UserState.find_by(user:)&.inventory).to be_present
     end
 
-    it "rejects disabled, excluded, and opted-out readers" do
+    it "rejects readers when the plugin is disabled or access is denied" do
       SiteSetting.personalized_feed_enabled = false
       described_class.request(user, warm: true)
       SiteSetting.personalized_feed_enabled = true
       SiteSetting.personalized_feed_allowed_groups = ""
       described_class.request(user, warm: true)
-      SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
-      user.custom_fields[PersonalizedFeed::OPTED_OUT_FIELD] = true
-      user.save_custom_fields
-      described_class.request(user, warm: true)
-
       described_class.dispatch
 
       expect(Jobs::PersonalizedFeedPrepare.jobs).to be_empty
@@ -207,8 +202,7 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
 
     it "checks eligibility again before activation" do
       described_class.request(user, warm: true)
-      user.custom_fields[PersonalizedFeed::OPTED_OUT_FIELD] = true
-      user.save_custom_fields
+      SiteSetting.personalized_feed_allowed_groups = ""
 
       described_class.dispatch
 

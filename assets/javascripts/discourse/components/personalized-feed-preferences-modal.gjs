@@ -75,83 +75,71 @@ export default class PersonalizedFeedPreferencesModal extends Component {
           @isLoading={{not (or this.data this.error)}}
         >
           {{#if this.data}}
-            {{#if this.data.personalization_disabled}}
-              <p class="personalized-feed-preferences__description">
-                {{i18n "personalized_feed.disabled_description"}}
+            {{#if this.recommendationsUnavailable}}
+              <p class="alert alert-info">
+                {{i18n "personalized_feed.preparation.unavailable.description"}}
               </p>
-            {{else}}
-              {{#if this.recommendationsUnavailable}}
-                <p class="alert alert-info">
-                  {{i18n
-                    "personalized_feed.preparation.unavailable.description"
-                  }}
+            {{/if}}
+            <section
+              class="personalized-feed-preferences__evidence"
+              aria-labelledby="personalized-feed-evidence-title"
+            >
+              <h2
+                class="personalized-feed-preferences__heading"
+                id="personalized-feed-evidence-title"
+              >
+                {{i18n "personalized_feed.evidence"}}
+              </h2>
+              <p class="personalized-feed-preferences__description">
+                {{i18n "personalized_feed.evidence_description"}}
+              </p>
+              {{#if this.data.seeds.length}}
+                <ul class="personalized-feed-preferences__list">
+                  {{#each this.data.seeds key="id" as |seed|}}
+                    <li
+                      class="personalized-feed-preferences__seed
+                        {{if seed.excluded '--excluded'}}"
+                      data-seed-id={{seed.id}}
+                    >
+                      <div class="personalized-feed-preferences__seed-details">
+                        <span class="personalized-feed-preferences__seed-title">
+                          {{seed.title}}
+                        </span>
+                        {{#if seed.excluded}}
+                          <span
+                            class="personalized-feed-preferences__seed-status"
+                          >
+                            {{i18n "personalized_feed.excluded_seed"}}
+                          </span>
+                        {{/if}}
+                      </div>
+                      <DButton
+                        class="btn-default btn-small personalized-feed-preferences__seed-action"
+                        @action={{fn this.toggleSeed seed}}
+                        @disabled={{this.saving}}
+                        @label={{if
+                          seed.excluded
+                          "personalized_feed.restore_seed"
+                          "personalized_feed.exclude_seed"
+                        }}
+                        @translatedAriaLabel={{i18n
+                          (if
+                            seed.excluded
+                            "personalized_feed.restore_seed_title"
+                            "personalized_feed.exclude_seed_title"
+                          )
+                          title=seed.title
+                        }}
+                      />
+                    </li>
+                  {{/each}}
+                </ul>
+              {{else}}
+                <p class="personalized-feed-preferences__empty">
+                  {{i18n "personalized_feed.no_evidence"}}
                 </p>
               {{/if}}
-              <section
-                class="personalized-feed-preferences__evidence"
-                aria-labelledby="personalized-feed-evidence-title"
-              >
-                <h2
-                  class="personalized-feed-preferences__heading"
-                  id="personalized-feed-evidence-title"
-                >
-                  {{i18n "personalized_feed.evidence"}}
-                </h2>
-                <p class="personalized-feed-preferences__description">
-                  {{i18n "personalized_feed.evidence_description"}}
-                </p>
-                {{#if this.data.seeds.length}}
-                  <ul class="personalized-feed-preferences__list">
-                    {{#each this.data.seeds key="id" as |seed|}}
-                      <li
-                        class="personalized-feed-preferences__seed
-                          {{if seed.excluded '--excluded'}}"
-                        data-seed-id={{seed.id}}
-                      >
-                        <div
-                          class="personalized-feed-preferences__seed-details"
-                        >
-                          <span
-                            class="personalized-feed-preferences__seed-title"
-                          >
-                            {{seed.title}}
-                          </span>
-                          {{#if seed.excluded}}
-                            <span
-                              class="personalized-feed-preferences__seed-status"
-                            >
-                              {{i18n "personalized_feed.excluded_seed"}}
-                            </span>
-                          {{/if}}
-                        </div>
-                        <DButton
-                          class="btn-default btn-small personalized-feed-preferences__seed-action"
-                          @action={{fn this.toggleSeed seed}}
-                          @disabled={{this.saving}}
-                          @label={{if
-                            seed.excluded
-                            "personalized_feed.restore_seed"
-                            "personalized_feed.exclude_seed"
-                          }}
-                          @translatedAriaLabel={{i18n
-                            (if
-                              seed.excluded
-                              "personalized_feed.restore_seed_title"
-                              "personalized_feed.exclude_seed_title"
-                            )
-                            title=seed.title
-                          }}
-                        />
-                      </li>
-                    {{/each}}
-                  </ul>
-                {{else}}
-                  <p class="personalized-feed-preferences__empty">
-                    {{i18n "personalized_feed.no_evidence"}}
-                  </p>
-                {{/if}}
-              </section>
-            {{/if}}
+            </section>
           {{/if}}
         </DConditionalLoadingSection>
       </:body>

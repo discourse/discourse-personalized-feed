@@ -55,7 +55,6 @@ module PersonalizedFeed
       end
 
       def self.call(user, profile: nil)
-        return [] if PersonalizedFeed.opted_out?(user)
         rows = profile || UserState.find_by(user_id: user.id)&.profile_rows || []
         scores = rows.to_h { |row| [row[:topic_id], row[:score]] }
         Feedback

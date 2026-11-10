@@ -162,7 +162,7 @@ module PersonalizedFeed
       end
 
       def self.eligible?(user)
-        PersonalizedFeed.enabled_for?(user) && !PersonalizedFeed.opted_out?(user)
+        PersonalizedFeed.enabled_for?(user)
       end
       private_class_method :eligible?
 
