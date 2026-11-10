@@ -4,8 +4,14 @@
 
 `TopicQuery#list_personalized` produces a normal `TopicList`; the core discovery UI renders it.
 Homepage selection is optional placement of that list. Eligible users use semantic retrieval by
-default, or topic co-like retrieval when in `personalized_feed_collaborative_groups`. This setting
-is empty by default and cannot grant feed access. Existing Discourse AI topic embeddings
+default, configurable through `personalized_feed_default_method`. Members of
+`personalized_feed_method_choice_groups` can override it with a durable user custom field.
+Choice permission cannot grant feed access. Tester states retain one alternative inventory alongside
+the current inventory, each validated against its retrieval model and expiry. Alternatives are prepared
+on first selection and discarded on feedback invalidation; hourly cleanup purges them after permission
+loss. Method switches preserve snapshots for interaction attribution, while pagination checks the
+selected model. Private MessageBus notifications trigger status checks and refresh the existing native
+list when preparation completes; polling covers missed notifications. Existing Discourse AI topic embeddings
 supply semantic retrieval. No training, cross-site behavioral data, or LLM labeling
 is required. All Redis commands, including Lua keys and HyperLogLog commands, use the site's
 Discourse Redis namespace.

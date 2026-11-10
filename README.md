@@ -8,8 +8,9 @@ training, or inference in a feed request. Ranking quality remains experimental.
 
 1. Install and migrate; enable `personalized_feed_enabled`.
 2. Access defaults to staff. Set `personalized_feed_allowed_groups` for feed access.
-3. Set `personalized_feed_collaborative_groups` to the subset using shared likes. It defaults
-   to empty and does not grant feed access. Other eligible users use Discourse AI embeddings.
+3. Choose `personalized_feed_default_method` (`semantic` or `collaborative`). Optionally set
+   `personalized_feed_method_choice_groups` so trusted testers can switch methods at the top
+   of For you. This does not grant feed access. Their selection is saved across devices.
 4. Open `/personalized` or **For you**. Existing reading, likes and replies can seed either
    method; collaborative users need not click Like themselves or configure embeddings.
 5. Rows offer more/less like this and dismissal with Undo. In embedding mode, **Tune your feed**
@@ -18,12 +19,16 @@ training, or inference in a feed request. Ranking quality remains experimental.
 Hot supplies neither candidates nor a ranking boost. Recent-topic exploration can fill every
 tenth position while personalized candidates remain; it never pads an otherwise empty feed.
 Empty first visits distinguish preparation, missing history, no matches, unavailable embeddings,
-and failure. Pending empty lists poll for up to 30 seconds and refresh once when ready; populated
+and failure. Private MessageBus completion notifications refresh pending lists, with polling for up to 30 seconds as a fallback; populated
 lists and pagination stay stable. Retry and Latest navigation provide an exit from a delayed or
 failed preparation.
 
-Changing recommendation groups invalidates reuse of the previous method's pool and pagination
-snapshots. Collaborative retrieval never silently falls back to embeddings.
+Testers retain both method inventories after each has been prepared; the alternative is prepared
+on first selection. Other users retain one inventory. Switching reuses a valid inventory immediately
+and preserves reading history, dismissals, and interaction attribution. Pagination is checked against
+the selected method. Losing choice permission restores the site default, and hourly cleanup removes
+the alternative inventory. Existing collaborative groups migrate to choice groups, with their members'
+Like-based preference preserved. Collaborative retrieval never silently falls back to embeddings.
 
 On core versions with the plugin homepage registry, admins can select this topic list as the
 homepage. The canonical feed URL remains available. Ineligible authenticated users fall back

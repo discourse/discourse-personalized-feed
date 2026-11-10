@@ -26,6 +26,12 @@ module PersonalizedFeed
                )
     end
 
+    def update
+      RateLimiter.new(current_user, "personalized-feed-method", 20, 1.minute).performed!
+      Feed::Source.select(current_user, params.require(:method))
+      render json: Feed::Status.call(current_user)
+    end
+
     def status
       render json: Feed::Status.call(current_user)
     end

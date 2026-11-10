@@ -84,4 +84,29 @@ module("Unit | Controller | personalized", function (hooks) {
     assert.false(this.refresh.called);
     assert.deepEqual(this.controller.model.topics, [{ id: 42 }]);
   });
+  test("MessageBus completion refreshes the native list and leaving unsubscribes", async function (assert) {
+    this.controller.currentUser = { id: 42 };
+    const subscribe = sinon.stub(this.controller.messageBus, "subscribe");
+    const unsubscribe = sinon.stub(this.controller.messageBus, "unsubscribe");
+    pretender.get("/personalized-feed/status.json", () =>
+      response({ preparation_status: "ready" })
+    );
+    try {
+      this.controller.startPreparation();
+      assert.strictEqual(subscribe.firstCall.args[0], "/personalized-feed/42");
+      await subscribe.firstCall.args[1]({});
+      await settled();
+      assert.true(this.refresh.calledOnce);
+      this.controller.stopPreparation();
+      assert.true(
+        unsubscribe.calledWith(
+          "/personalized-feed/42",
+          subscribe.firstCall.args[1]
+        )
+      );
+    } finally {
+      subscribe.restore();
+      unsubscribe.restore();
+    }
+  });
 });

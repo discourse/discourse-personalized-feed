@@ -25,6 +25,25 @@ module PersonalizedFeed
       profile_current? ? profile.map(&:deep_symbolize_keys) : []
     end
 
+    def inventory_for(model, retain_alternate:)
+      current = inventory
+      return current if current && current[:model] == model
+      return unless retain_alternate
+      alternate = alternate_inventory.deep_symbolize_keys
+      if alternate[:model] == model && alternate[:expires_at].to_i > Time.current.to_i
+        alternate.slice(:candidates, :model, :prepared_at)
+      end
+    end
+
+    def retain_inventory(user, next_model)
+      self.alternate_inventory = {} unless Feed::Source.choice_allowed?(user)
+      return unless Feed::Source.choice_allowed?(user)
+      previous = inventory
+      if previous && previous[:model] != next_model
+        self.alternate_inventory = previous.merge(expires_at: inventory_expires_at.to_i)
+      end
+    end
+
     def inventory
       return unless inventory_expires_at && inventory_expires_at > Time.current
       { candidates: candidates.map(&:deep_symbolize_keys), model:, prepared_at: prepared_at.to_i }
@@ -38,6 +57,7 @@ end
 #
 #  id                   :bigint           not null, primary key
 #  action_scanned_at    :datetime
+#  alternate_inventory  :jsonb            not null
 #  bootstrapped         :boolean          default(FALSE), not null
 #  candidates           :jsonb            not null
 #  consumed_batch_token :string           default(""), not null

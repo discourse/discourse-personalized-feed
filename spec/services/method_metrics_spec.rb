@@ -9,7 +9,7 @@ RSpec.describe PersonalizedFeed::Feed::Snapshot do
   before do
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
-    SiteSetting.personalized_feed_collaborative_groups = group.id.to_s
+    SiteSetting.personalized_feed_default_method = "collaborative"
     group.add(user)
     store_inventory(
       user.id,
@@ -19,10 +19,10 @@ RSpec.describe PersonalizedFeed::Feed::Snapshot do
   end
 
   describe ".events" do
-    it "attributes deduplicated interactions to the issued method after membership changes" do
+    it "attributes deduplicated interactions to the issued method after the site default changes" do
       snapshot = described_class.fetch(user)
       described_class.issue(user.id, snapshot[:token], [related.id])
-      group.remove(user)
+      SiteSetting.personalized_feed_default_method = "semantic"
       events =
         %w[exposed opened].map do |kind|
           { topic_id: related.id, snapshot: snapshot[:token], kind: }

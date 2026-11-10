@@ -2,6 +2,7 @@ en:
   site_settings:
     personalized_feed_enabled: "Enable the For you topic feed using this site's activity and either topic embeddings or shared likes."
     personalized_feed_allowed_groups: "Groups allowed to use the personalized feed."
-    personalized_feed_collaborative_groups: "Users in these groups receive recommendations based on shared likes instead of topic embeddings. Users must also belong to a group allowed to access the personalized feed."
+    personalized_feed_default_method: "Default recommendation method for the personalized feed."
+    personalized_feed_method_choice_groups: "Groups allowed to choose between Like-based and Semantic recommendations. These users retain both prepared feeds and must also have access to the personalized feed."
     personalized_feed_excluded_categories: "Categories excluded from recommendations and interest evidence."
     personalized_feed_excluded_tags: "Tags excluded from recommendations and interest evidence."

@@ -23,9 +23,12 @@ module PersonalizedFeed
 
       def self.inventory(user, model: nil)
         return unless user && PersonalizedFeed.enabled_for?(user)
-        value = UserState.find_by(user_id: user.id)&.inventory
-        return unless value && value[:model] != "unavailable"
-        value if value[:model] == (model || Source.key(user))
+        model ||= Source.key(user)
+        return if model == "unavailable"
+        UserState.find_by(user_id: user.id)&.inventory_for(
+          model,
+          retain_alternate: Source.choice_allowed?(user),
+        )
       end
 
       def self.refresh_needed?(user_id, inventory)
@@ -177,6 +180,7 @@ module PersonalizedFeed
             Discourse.redis.hdel(State.key(user.id), "preparation_error")
             State.acknowledge(user.id, batch[:token])
             State.execute(PUBLISHED, [State.key(user.id)], [revision, Time.current.to_i])
+            Source.notify(user)
             Metrics.record(
               user.id,
               preparations: 1,
@@ -238,6 +242,7 @@ module PersonalizedFeed
             return
           end
           return unless Source.key(fresh) == inventory[:model]
+          saved.retain_inventory(fresh, inventory[:model])
           saved.update!(
             profile: profile[:rows],
             candidates: inventory[:candidates],

@@ -30,6 +30,7 @@ module PersonalizedFeed
           end
         {
           recommendation_method: Source.kind(user),
+          can_choose_method: !!Source.choice_allowed?(user),
           preparation_status: status,
           prepared_at: inventory&.dig(:prepared_at),
         }

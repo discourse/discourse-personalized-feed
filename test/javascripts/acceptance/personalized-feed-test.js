@@ -1,6 +1,7 @@
 import {
   click,
   currentURL,
+  select,
   settled,
   triggerKeyEvent,
   visit,
@@ -28,11 +29,13 @@ let revealReadyTopics;
 let feedRequests;
 let prepareRequests;
 let failPrepare;
+let canChooseMethod;
 
 function setupFeed(needs) {
   needs.user({ can_use_personalized_feed: true });
   needs.settings({ personalized_feed_enabled: true });
   needs.hooks.beforeEach(() => {
+    canChooseMethod = false;
     feedback = null;
     embeddingsAvailable = true;
     statusRequests = 0;
@@ -88,6 +91,13 @@ function setupFeed(needs) {
       };
       return helper.response({ success: "OK" });
     });
+    server.put("/personalized-feed/preferences.json", (request) => {
+      recommendationMethod = new URLSearchParams(request.requestBody).get(
+        "method"
+      );
+      reasonKind = recommendationMethod;
+      return helper.response({ recommendation_method: recommendationMethod });
+    });
     server.get("/personalized-feed/status.json", () => {
       statusRequests++;
       if (failPreferences) {
@@ -98,6 +108,7 @@ function setupFeed(needs) {
         emptyFeed = false;
       }
       return helper.response({
+        can_choose_method: canChooseMethod,
         recommendation_method: recommendationMethod,
         preparation_status: preparationStatus,
       });
@@ -107,6 +118,7 @@ function setupFeed(needs) {
         return helper.response(500, { errors: ["Status unavailable"] });
       }
       return helper.response({
+        can_choose_method: canChooseMethod,
         recommendation_method: recommendationMethod,
         preparation_status: preparationStatus,
         embeddings_available: embeddingsAvailable,
@@ -130,6 +142,18 @@ function setupFeed(needs) {
 
 acceptance("Personalized feed", function (needs) {
   setupFeed(needs);
+
+  test("testers switch methods at the top of the feed", async function (assert) {
+    canChooseMethod = true;
+    await visit("/personalized");
+    assert.dom("#personalized-feed-method").hasValue("semantic");
+    await select("#personalized-feed-method", "collaborative");
+    assert.dom("#personalized-feed-method").hasValue("collaborative");
+    assert.dom(".topic-list").exists();
+    assert.dom(".personalized-feed-tune").doesNotExist();
+    await select("#personalized-feed-method", "semantic");
+    assert.dom(".personalized-feed-tune").exists();
+  });
 
   test("keeps reasons and feedback outside the topic heading", async function (assert) {
     showNewBadge = true;
