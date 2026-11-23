@@ -145,6 +145,10 @@ acceptance("Personalized feed", function (needs) {
   test("testers switch methods at the top of the feed", async function (assert) {
     canChooseMethod = true;
     await visit("/personalized");
+    assert
+      .dom(".personalized-feed-method")
+      .hasClass("d-segmented-control")
+      .hasClass("d-segmented-control--small");
     assert.dom('.personalized-feed-method input[value="semantic"]').isChecked();
     await click('.personalized-feed-method input[value="collaborative"]');
     assert
@@ -485,6 +489,10 @@ acceptance("Personalized feed - mobile menu", function (needs) {
   test("testers can switch methods and open the explanation on mobile", async function (assert) {
     canChooseMethod = true;
     await visit("/personalized");
+    assert
+      .dom(".personalized-feed-method")
+      .hasClass("d-segmented-control")
+      .hasClass("d-segmented-control--small");
     await click('.personalized-feed-method input[value="collaborative"]');
     assert
       .dom('.personalized-feed-method input[value="collaborative"]')

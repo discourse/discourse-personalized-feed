@@ -19,14 +19,6 @@ export default {
         href: "/personalized",
         customFilter: (category, args) => !category && !args.tag,
       });
-
-      api.addCommunitySectionLink({
-        name: "personalized",
-        route: "personalized",
-        icon: "wand-magic-sparkles",
-        text: i18n("personalized_feed.title"),
-        title: i18n("personalized_feed.nav_title"),
-      });
     });
   },
 };
