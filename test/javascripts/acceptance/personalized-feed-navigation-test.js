@@ -135,13 +135,13 @@ for (const mobile of [false, true]) {
         await visitList("/c/bug/1");
         assert.dom(".nav-item_personalized").doesNotExist();
         if (!mobile) {
-          assert.dom(sidebarLink).exists("sidebar link remains in categories");
+          assert.dom(sidebarLink).doesNotExist();
         }
 
         await visitList("/tag/planters/12");
         assert.dom(".nav-item_personalized").doesNotExist();
         if (!mobile) {
-          assert.dom(sidebarLink).exists("sidebar link remains in tags");
+          assert.dom(sidebarLink).doesNotExist();
         }
 
         await visitList("/latest");
@@ -152,17 +152,18 @@ for (const mobile of [false, true]) {
       });
 
       if (!mobile) {
-        test("uses native route activation for the sidebar link", async function (assert) {
+        test("keeps For you in the top navigation only", async function (assert) {
           const link = '.sidebar-section-link[data-link-name="personalized"]';
           await visit("/latest");
-          assert.dom(link).doesNotHaveClass("active");
-          await click(link);
+          assert.dom(".sidebar-section-link").exists();
+          assert.dom(link).doesNotExist();
+          await click(".nav-item_personalized > a");
           assert.strictEqual(currentURL(), "/personalized");
-          assert.dom(link).hasClass("active");
+          assert.dom(link).doesNotExist();
           await click(".nav-item_latest > a");
-          assert.dom(link).doesNotHaveClass("active");
+          assert.dom(link).doesNotExist();
           await visit("/personalized");
-          assert.dom(link).hasClass("active");
+          assert.dom(link).doesNotExist();
         });
       }
     }

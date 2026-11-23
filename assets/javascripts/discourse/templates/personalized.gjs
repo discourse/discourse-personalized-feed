@@ -25,6 +25,7 @@ export default <template>
               @label="personalized_feed.method.label"
               @name="personalized-feed-method"
               @onSelect={{@controller.selectMethod}}
+              @size="small"
               @value={{@controller.recommendationMethod}}
               disabled={{@controller.switchingMethod}}
             />
