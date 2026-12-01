@@ -10,6 +10,17 @@ import discourseLater from "discourse/lib/later";
 import { i18n } from "discourse-i18n";
 import PersonalizedFeedPreferencesModal from "../components/personalized-feed-preferences-modal";
 
+const FILL_KINDS = ["followed", "popular"];
+const FALLBACK_STATUSES = [
+  "ready",
+  "pending",
+  "delayed",
+  "failed",
+  "no_history",
+  "no_matches",
+  "unavailable",
+];
+
 export default class PersonalizedController extends Controller {
   @service currentUser;
   @service modal;
@@ -20,6 +31,7 @@ export default class PersonalizedController extends Controller {
   @tracked switchingMethod = false;
   @tracked preparationDelayed = false;
   @tracked preparationFailed = false;
+  @tracked recommendationsReady = false;
   @tracked retryingPreparation = false;
 
   bulkSelectHelper = new BulkSelectHelper(this);
@@ -66,6 +78,25 @@ export default class PersonalizedController extends Controller {
     return this.model?.topics?.length > 0;
   }
 
+  get isFallbackFeed() {
+    return (
+      this.hasTopics &&
+      this.model.topics.every((topic) =>
+        FILL_KINDS.includes(topic.personalized_reasons?.[0]?.kind)
+      )
+    );
+  }
+
+  get fallbackNotice() {
+    if (!this.isFallbackFeed || !this.model.personalizedFeedPreferences) {
+      return null;
+    }
+    const status = this.recommendationsReady ? "ready" : this.preparationStatus;
+    return FALLBACK_STATUSES.includes(status)
+      ? `personalized_feed.fallback.${status}`
+      : null;
+  }
+
   get preparationStatus() {
     const preferences = this.model?.personalizedFeedPreferences;
     if (this.preparationFailed || !preferences) {
@@ -104,6 +135,7 @@ export default class PersonalizedController extends Controller {
     }
     this.preparationDelayed = false;
     this.preparationFailed = false;
+    this.recommendationsReady = false;
     this.retryingPreparation = false;
     this.#pollAttempts = 0;
     if (
@@ -180,6 +212,13 @@ export default class PersonalizedController extends Controller {
   }
 
   @action
+  showRecommendations() {
+    this.#refreshedForReadiness = true;
+    this.recommendationsReady = false;
+    return this.router.refresh();
+  }
+
+  @action
   async tuneFeed() {
     await this.modal.show(PersonalizedFeedPreferencesModal);
     this.router.refresh();
@@ -231,7 +270,7 @@ export default class PersonalizedController extends Controller {
         return;
       }
       this.model.set("personalizedFeedPreferences", preferences);
-      if (!this.hasTopics) {
+      if (this.#awaitingRecommendations()) {
         cancel(this.#pollTimer);
         this.preparationDelayed = false;
         this.preparationFailed = false;
@@ -242,12 +281,21 @@ export default class PersonalizedController extends Controller {
     }
   }
 
+  #awaitingRecommendations() {
+    return !this.hasTopics || this.isFallbackFeed;
+  }
+
   #continuePreparation(generation) {
-    if (generation !== this.#generation || this.hasTopics) {
+    if (generation !== this.#generation || !this.#awaitingRecommendations()) {
       return;
     }
     const status = this.model?.personalizedFeedPreferences?.preparation_status;
     if (status === "ready" && !this.#refreshedForReadiness) {
+      if (this.hasTopics) {
+        // A populated list is only replaced when the reader asks for it.
+        this.recommendationsReady = true;
+        return;
+      }
       this.#refreshedForReadiness = true;
       this.#pollTimer = discourseLater(() => {
         if (generation === this.#generation && !this.hasTopics) {
@@ -267,13 +315,13 @@ export default class PersonalizedController extends Controller {
   }
 
   async #pollPreparation(generation) {
-    if (generation !== this.#generation || this.hasTopics) {
+    if (generation !== this.#generation || !this.#awaitingRecommendations()) {
       return;
     }
     this.#pollAttempts++;
     try {
       const preferences = await ajax("/personalized-feed/status.json");
-      if (generation !== this.#generation || this.hasTopics) {
+      if (generation !== this.#generation || !this.#awaitingRecommendations()) {
         return;
       }
       this.model.set("personalizedFeedPreferences", preferences);

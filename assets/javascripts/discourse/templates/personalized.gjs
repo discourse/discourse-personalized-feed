@@ -66,6 +66,27 @@ export default <template>
           />
         </div>
       {{/if}}
+      {{#if @controller.fallbackNotice}}
+        <div class="alert alert-info personalized-feed-fallback" role="status">
+          <span class="personalized-feed-fallback__message">
+            {{i18n @controller.fallbackNotice}}
+          </span>
+          {{#if @controller.recommendationsReady}}
+            <DButton
+              class="btn-primary personalized-feed-fallback__show"
+              @action={{@controller.showRecommendations}}
+              @label="personalized_feed.fallback.show"
+            />
+          {{else if @controller.canRetryPreparation}}
+            <DButton
+              class="btn-default personalized-feed-fallback__retry"
+              @action={{@controller.retryPreparation}}
+              @disabled={{@controller.retryingPreparation}}
+              @label="personalized_feed.retry_preparation"
+            />
+          {{/if}}
+        </div>
+      {{/if}}
       {{#if @controller.hasTopics}}
         {{! template-lint-disable no-invalid-interactive }}
         <div

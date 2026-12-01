@@ -32,6 +32,21 @@ RSpec.describe "Activity-based personalized topic list" do
     expect(PersonalizedFeed::State.read(user.id, "pending", {})).to be_empty
   end
 
+  it "fills a first visit with labeled popular topics that are not counted as personalized" do
+    TopicHotScore.create!(topic:, score: 10)
+
+    get "/personalized.json"
+
+    expect(topics.map { |row| row.slice("id", "personalized_reasons") }).to eq(
+      [{ "id" => topic.id, "personalized_reasons" => [{ "kind" => "popular" }] }],
+    )
+    expect(PersonalizedFeed::Feed::Metrics.summary).to include(
+      first_page_topics: 1,
+      personalized_first_page_topics: 0,
+      semantic_empty_visits: 0,
+    )
+  end
+
   it "gates access" do
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:staff].to_s
     get "/personalized.json"
@@ -137,6 +152,22 @@ RSpec.describe "Activity-based personalized topic list" do
         first_page_recent_topics: 3,
         first_page_archive_topics: 1,
       )
+    end
+
+    it "keeps a reader's archive matches ahead of popular fill" do
+      freeze_time
+      TopicQuery.any_instance.stubs(:per_page_setting).returns(2)
+      archive = Fabricate(:topic_with_op, last_posted_at: 4.years.ago, bumped_at: Time.current)
+      popular = Fabricate.times(2, :topic_with_op)
+      popular.each_with_index do |fill, index|
+        TopicHotScore.create!(topic: fill, score: 10 - index)
+      end
+      PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
+      store_inventory(user.id, { candidates: [{ topic_id: archive.id, score: 1.0 }] })
+
+      get "/personalized.json"
+
+      expect(topics.map { |row| row["id"] }).to eq([archive.id, popular.first.id])
     end
 
     it "counts the four disjoint last-post age ranges on delivered first pages" do

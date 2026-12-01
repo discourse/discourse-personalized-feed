@@ -90,7 +90,10 @@ starts at most one low-priority warm job, protected by one site-wide outstanding
 It checks current access, provider availability and whether refresh is due before enabling processing.
 Actual feed demand uses the default queue and can supersede queued warm work through a new token.
 
-Prepared pools refresh after an hour or when feedback marks preparation needed. Requests coalesce
+Prepared pools refresh after an hour or when feedback marks preparation needed. A pool with no
+positive candidates is due again at the five-minute floor, so a reader shown only popular fill
+gets recommendations soon after their first activity; warming still offers each user at most
+hourly. Requests coalesce
 for 15 minutes and have a five-minute floor. A changed retrieval model bypasses the previous model's
 floor. Explicit retry is rate-limited at the controller and can bypass request throttling when
 no live request remains; the five-minute floor after successful preparation still applies.
@@ -140,15 +143,29 @@ the retention change does not backfill or revive old pools.
 ## Ranking and pagination
 
 The request ranks prepared positive candidates with freshness, read-state, exposure and affinity
-adjustments. Hot contributes no candidates or score. Up to 50 recently active topics supply
-exploration only at every tenth position while personal candidates remain. They never fill an
-empty or exhausted personalized pool. Soft category diversity applies to personalized candidates.
-No generic fallback replaces missing history or insufficient collaborative support.
+adjustments. Hot contributes no score to them. Up to 50 recently active topics supply
+exploration only at every tenth position while personal candidates remain. Soft category
+diversity applies to personalized candidates.
 
-An empty initial list obtains `preparation_status` from preferences: pending, ready, no_history,
-no_matches, unavailable, failed, or disabled. The frontend polls pending status up to 15 times at
-two-second intervals, then offers retry and Latest navigation. A ready initial list refreshes once.
-Navigation cancels polling, late responses are ignored, and populated lists remain stable.
+When fewer personal rows than one page survive, `Feed::Popular` appends a fill built during the
+request. One query reads the 200 highest core hot scores through the same guarded, eligible
+relation used for delivery, excluding rows already in the feed, under the two-second statement
+timeout; a timeout yields no fill. Topics in categories or tags the reader watches or tracks sort
+first (`followed`), the rest are `popular`, and fully read topics sort last. A tag hidden from the
+reader is ignored, so neither the reason nor the order reveals it. At most 100 fill rows
+are kept. Followed topics outside the 200-row pool are not sought, which bounds the query on any
+site. Fill rows always follow personal rows, including archive matches: they are not counted when
+deciding whether archive topics may appear. They never count as personalized in the metrics. The
+fill is neither prepared nor stored outside the snapshot. Core refreshes hot scores every ten
+minutes when Hot is in the top menu and every six hours otherwise.
+
+A list without personal rows obtains `preparation_status` from preferences: pending, ready,
+no_history, no_matches, unavailable, failed, or disabled. The frontend polls pending status up to
+15 times at two-second intervals, then offers retry. An empty list shows the status as an empty state with
+Latest navigation and refreshes once when ready. A list made only of fill shows the status as a
+notice above the topics; when recommendations become ready it offers them and reloads only when
+the reader accepts. Navigation cancels polling, late responses are ignored, and lists containing
+personal rows remain stable.
 
 Age is measured from `last_posted_at`, falling back to `created_at`, never `bumped_at`. A
 concurrently built partial index on that expression and topic ID supports recent retrieval

@@ -55,10 +55,21 @@ en:
         unavailable:
           title: "Recommendations are temporarily unavailable"
           description: "Explore the latest discussions while personalized recommendations are unavailable."
+      fallback:
+        show: "Show recommendations"
+        ready: "Your recommendations are ready."
+        pending: "We’re preparing your recommendations. Here are popular discussions in the meantime."
+        delayed: "Your recommendations are taking longer than expected. Here are popular discussions in the meantime."
+        failed: "We couldn’t prepare your recommendations. Here are popular discussions instead."
+        no_history: "These are popular discussions. Read, like, or reply to a few and your feed will adapt to your interests."
+        no_matches: "We haven’t found discussions that match your interests yet. Here are popular discussions instead."
+        unavailable: "Personalized recommendations are unavailable right now. Here are popular discussions instead."
       reasons:
         semantic: "Suggested because it is related to discussions you have read, liked, or replied to."
         collaborative: "Suggested from likes shared across discussions that interest you."
         fresh: "Included from recently active discussions, not necessarily because of your activity."
+        followed: "Included because it is popular in a category or tag you are watching or tracking."
+        popular: "Included because it is popular in this community, not because of your activity."
         unknown: "Your feed includes recommendations based on your interests and recently active discussions to explore."
       admin:
         title: "Personalized feed"

@@ -16,12 +16,20 @@ training, or inference in a feed request. Ranking quality remains experimental.
 5. Rows offer more/less like this and dismissal with Undo. In embedding mode, **Tune your feed**
    supports evidence exclusion/restoration. Shared-like mode hides this control.
 
-Hot supplies neither candidates nor a ranking boost. Recent-topic exploration can fill every
-tenth position while personalized candidates remain; it never pads an otherwise empty feed.
-Empty first visits distinguish preparation, missing history, no matches, unavailable embeddings,
-and failure. Private MessageBus completion notifications refresh pending lists, with polling for up to 30 seconds as a fallback; populated
-lists and pagination stay stable. Retry and Latest navigation provide an exit from a delayed or
-failed preparation.
+Hot supplies no ranking boost to personal recommendations. Recent-topic exploration can fill
+every tenth position while personalized candidates remain. When a reader's own recommendations
+do not fill a page, the rest of the feed is filled at request time from core's hot scores, with
+topics in the reader's watched or tracked categories and tags first and fully read topics last.
+Fill rows follow every personal row, carry their own explanation, and never count as
+personalized in the metrics. Nothing is prepared or stored for the fill beyond the visit's
+snapshot.
+
+A feed made only of fill shows a notice for preparation, missing history, no matches,
+unavailable embeddings, and failure. When preparation finishes, the notice offers the new
+recommendations; a populated list is replaced only when the reader asks. The empty states remain
+for sites without hot scores, where private MessageBus completion notifications refresh pending
+lists, with polling for up to 30 seconds as a fallback. Pagination stays stable. Retry and Latest
+navigation provide an exit from a delayed or failed preparation.
 
 Testers retain both method inventories after each has been prepared; the alternative is prepared
 on first selection. Other users retain one inventory. Switching reuses a valid inventory immediately
@@ -83,7 +91,9 @@ warm job, with only one outstanding warm lease. It skips users with usable curre
 unavailable provider. Actual feed requests use the default queue and can promote queued warm work.
 No snapshots or exposure records are created by warming.
 
-Preparation normally has a five-minute floor and refreshes after one hour. Model/cohort changes
+Preparation normally has a five-minute floor and refreshes after one hour. A pool with no
+positive candidates refreshes at the floor instead, on the reader's next feed visit, so a new
+reader's first activity reaches the feed without the hour's wait. Model/cohort changes
 bypass the old model's floor. An explicit, rate-limited retry can bypass request throttling when
 no live request remains, while retaining the five-minute floor after a successful preparation.
 Worker leases allow two preparations per site, reserving one slot for feed demand.
