@@ -4,6 +4,7 @@ import DiscourseRoute from "discourse/routes/discourse";
 
 export default class PersonalizedRoute extends DiscourseRoute {
   @service store;
+  @service topicTrackingState;
 
   async afterModel(model) {
     // A failed status request must not hide an otherwise usable feed.
@@ -19,6 +20,7 @@ export default class PersonalizedRoute extends DiscourseRoute {
 
   setupController(controller) {
     super.setupController(...arguments);
+    this.topicTrackingState.trackIncoming("personalized");
     controller.startPreparation();
   }
 

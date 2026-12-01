@@ -142,6 +142,33 @@ function setupFeed(needs) {
 acceptance("Personalized feed", function (needs) {
   setupFeed(needs);
 
+  test("does not inherit incoming topics from Latest", async function (assert) {
+    await visit("/latest");
+    const tracking = this.container.lookup("service:topic-tracking-state");
+    const notify = (topicId) =>
+      tracking.notifyIncoming({
+        message_type: "new_topic",
+        topic_id: topicId,
+        payload: { category_id: 1 },
+      });
+
+    notify(999001);
+    await settled();
+    assert.dom(".show-more").exists();
+
+    await visit("/personalized");
+    assert.dom(".show-more").doesNotExist();
+    notify(999002);
+    await settled();
+    assert.dom(".show-more").doesNotExist();
+    assert.strictEqual(tracking.incomingCount, 0);
+
+    await visit("/latest");
+    notify(999003);
+    await settled();
+    assert.dom(".show-more").exists();
+  });
+
   test("testers switch methods at the top of the feed", async function (assert) {
     canChooseMethod = true;
     await visit("/personalized");
@@ -238,6 +265,103 @@ acceptance("Personalized feed", function (needs) {
     assert
       .dom(".personalized-feed-menu__reason")
       .includesText("not necessarily because of your activity");
+  });
+
+  test("explains a popular feed to a reader without history", async function (assert) {
+    reasonKind = "popular";
+    preparationStatus = "no_history";
+    await visit("/personalized");
+    assert
+      .dom(".topic-list .topic-list-item")
+      .exists({ count: 2 }, "popular topics are listed");
+    assert
+      .dom(".personalized-feed-preparation")
+      .doesNotExist("the empty state is not shown");
+    assert
+      .dom(".personalized-feed-fallback")
+      .includesText(
+        "Read, like, or reply to a few",
+        "the notice says how the feed becomes personal"
+      );
+    assert
+      .dom(".personalized-feed-fallback button")
+      .doesNotExist("there is nothing to retry or show");
+    assert.strictEqual(statusRequests, 1, "a settled status is not polled");
+    await click(".personalized-feed-options");
+    assert
+      .dom(".personalized-feed-menu__reason")
+      .includesText(
+        "popular in this community",
+        "the row explains why it was included"
+      );
+  });
+
+  test("explains topics from followed categories and tags in the menu", async function (assert) {
+    reasonKind = "followed";
+    preparationStatus = "no_matches";
+    await visit("/personalized");
+    assert
+      .dom(".personalized-feed-fallback")
+      .includesText(
+        "haven’t found discussions that match your interests yet",
+        "the notice explains the missing recommendations"
+      );
+    await click(".personalized-feed-options");
+    assert
+      .dom(".personalized-feed-menu__reason")
+      .includesText(
+        "category or tag you are watching or tracking",
+        "the row names the followed category or tag as the reason"
+      );
+  });
+
+  test("offers ready recommendations instead of replacing a popular feed", async function (assert) {
+    reasonKind = "popular";
+    preparationStatuses = ["pending", "ready"];
+    await visit("/personalized");
+    assert
+      .dom(".topic-list .topic-list-item")
+      .exists({ count: 2 }, "popular topics are listed while preparing");
+    assert
+      .dom(".personalized-feed-fallback")
+      .includesText(
+        "Your recommendations are ready",
+        "the notice announces the prepared recommendations"
+      );
+    assert.strictEqual(
+      feedRequests,
+      1,
+      "the populated list is not replaced automatically"
+    );
+
+    reasonKind = "semantic";
+    await click(".personalized-feed-fallback__show");
+    assert.strictEqual(feedRequests, 2, "the reader asked for the new list");
+    assert
+      .dom(".personalized-feed-fallback")
+      .doesNotExist("a personal feed has no fallback notice");
+  });
+
+  test("retries a failed preparation from a popular feed", async function (assert) {
+    reasonKind = "popular";
+    preparationStatus = "failed";
+    await visit("/personalized");
+    assert
+      .dom(".personalized-feed-fallback")
+      .includesText(
+        "We couldn’t prepare your recommendations",
+        "the notice reports the failure"
+      );
+    assert
+      .dom(".topic-list .topic-list-item")
+      .exists({ count: 2 }, "popular topics remain available");
+
+    preparationStatus = "ready";
+    await click(".personalized-feed-fallback__retry");
+    assert.strictEqual(prepareRequests, 1, "preparation is requested again");
+    assert
+      .dom(".personalized-feed-fallback__show")
+      .exists("the prepared recommendations are offered");
   });
 
   test("explains shared likes without requiring embeddings", async function (assert) {

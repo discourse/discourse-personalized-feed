@@ -84,6 +84,32 @@ module("Unit | Controller | personalized", function (hooks) {
     assert.false(this.refresh.called);
     assert.deepEqual(this.controller.model.topics, [{ id: 42 }]);
   });
+
+  test("MessageBus completion offers recommendations without refreshing a popular feed", async function (assert) {
+    this.controller.currentUser = { id: 42 };
+    this.controller.model.set("topics", [
+      { id: 1, personalized_reasons: [{ kind: "popular" }] },
+    ]);
+    const subscribe = sinon.stub(this.controller.messageBus, "subscribe");
+    const unsubscribe = sinon.stub(this.controller.messageBus, "unsubscribe");
+    pretender.get("/personalized-feed/status.json", () =>
+      response({ preparation_status: "ready" })
+    );
+    try {
+      this.controller.startPreparation();
+      await subscribe.firstCall.args[1]({});
+      await settled();
+      assert.true(
+        this.controller.recommendationsReady,
+        "the prepared recommendations are offered"
+      );
+      assert.false(this.refresh.called, "the populated list is left in place");
+    } finally {
+      subscribe.restore();
+      unsubscribe.restore();
+    }
+  });
+
   test("MessageBus completion refreshes the native list and leaving unsubscribes", async function (assert) {
     this.controller.currentUser = { id: 42 };
     const subscribe = sinon.stub(this.controller.messageBus, "subscribe");

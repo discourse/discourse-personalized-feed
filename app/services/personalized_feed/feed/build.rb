@@ -5,10 +5,17 @@ module PersonalizedFeed
       VERSION = 6
       LIMIT = 300
       FRESH_LIMIT = 50
-      def self.call(user)
+      def self.call(user, &block)
         inventory = Prepare.inventory(user)
         Prepare.enqueue(user) if Prepare.refresh_needed?(user.id, inventory)
-        return [] unless inventory
+        rows = inventory ? ranked(user, inventory, &block) : []
+        # A reader with a full page of their own recommendations gets no generic fill.
+        personal = rows.count { |row| row[:source] != "fresh" }
+        return rows if personal >= TopicQuery::DEFAULT_PER_PAGE_COUNT
+        (rows + Popular.call(user, except: rows.map { |row| row[:topic_id] })).first(LIMIT)
+      end
+
+      def self.ranked(user, inventory)
         personalized = candidates(user, inventory)
         recommended =
           personalized.filter_map { |id, candidate| id if candidate[:score].to_f.positive? }
@@ -74,7 +81,7 @@ module PersonalizedFeed
           end
         yield eligible if block_given?
         rows.sort_by! { |row| [row[:archive] ? 1 : 0, -row[:score], -row[:topic_id]] }
-        # Exploration supplements personal recommendations without padding an empty feed.
+        # Exploration only accompanies personal recommendations; Popular fills a thin feed.
         exploration, rows = rows.partition { |row| row[:source] == "fresh" }
         result = []
         while rows.present? && result.length < LIMIT
@@ -95,6 +102,7 @@ module PersonalizedFeed
         end
         result
       end
+      private_class_method :ranked
 
       def self.candidates(user, inventory)
         candidates =

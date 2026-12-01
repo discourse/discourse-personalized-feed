@@ -181,10 +181,16 @@
   }
 }
 
-.personalized-feed-undo {
+.personalized-feed-undo,
+.personalized-feed-fallback {
   display: flex;
   align-items: center;
   gap: 1em;
+}
+
+.personalized-feed-fallback {
+  flex-wrap: wrap;
+  justify-content: space-between;
 }
 
 .personalized-feed-admin__methods {

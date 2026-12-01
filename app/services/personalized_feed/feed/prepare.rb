@@ -32,7 +32,11 @@ module PersonalizedFeed
       end
 
       def self.refresh_needed?(user_id, inventory)
-        !inventory || inventory[:prepared_at].to_i <= REFRESH_AFTER.ago.to_i ||
+        return true if !inventory
+        # A pool with nothing to recommend retries at the floor, so a new reader's
+        # first activity reaches the feed without waiting for the regular refresh.
+        empty = inventory[:candidates].none? { |candidate| candidate[:score].to_f.positive? }
+        inventory[:prepared_at].to_i <= (empty ? INTERVAL : REFRESH_AFTER).ago.to_i ||
           UserState.where(user_id: user_id, preparation_needed: true).exists?
       end
 

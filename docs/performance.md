@@ -139,6 +139,9 @@ Specific capacity questions remain:
 
 - Each populated new snapshot fetches the shared recent-topic exploration pool. Their result sizes are capped,
   but query work still depends on production data and eligibility filters.
+- A snapshot with less than a page of personal rows also runs the popular fill: one query over
+  core's hot scores limited to 200 rows, plus the reader's category and tag notification levels.
+  Its plan on large or mostly restricted sites is unmeasured; the two-second timeout bounds it.
 - Only two preparation leases are available per site. A job that cannot acquire a slot exits;
   bounded retries and explicit retry handle contention. One slot is reserved from speculative
   warming. This protects the database but can

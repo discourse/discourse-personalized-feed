@@ -29,7 +29,13 @@ export default class PersonalizedFeedReasons extends Component {
 
   get reason() {
     const source = this.topic.personalized_reasons?.[0]?.kind;
-    const kind = ["semantic", "collaborative", "fresh"].includes(source)
+    const kind = [
+      "semantic",
+      "collaborative",
+      "fresh",
+      "followed",
+      "popular",
+    ].includes(source)
       ? source
       : "unknown";
     return i18n(`personalized_feed.reasons.${kind}`);

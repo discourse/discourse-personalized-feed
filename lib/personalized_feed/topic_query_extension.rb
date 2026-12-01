@@ -1,7 +1,7 @@
 # frozen_string_literal: true
 module PersonalizedFeed
   module TopicQueryExtension
-    def personalized_eligible_topics(topic_ids)
+    def personalized_eligible_topics(topic_ids = nil)
       hidden = Feedback.where(user_id: @user.id, dismissed: true).select(:topic_id)
       scope =
         PersonalizedFeed::TopicScope
@@ -29,8 +29,12 @@ module PersonalizedFeed
       eligible_activity = scope.reorder(nil).pluck("topics.id", Arel.sql(TopicActivity::SQL)).to_h
       recent_ids = eligible_activity.filter_map { |id, at| id if at >= 365.days.ago }.to_set
       # Count the whole snapshot, so page two cannot unlock archive results merely
-      # because the first page already consumed the recent topics.
-      snapshot_recent_count = rows.count { |row| recent_ids.include?(row[:topic_id]) }
+      # because the first page already consumed the recent topics. Popular fill is
+      # not counted: it must never displace a reader's own archive matches.
+      snapshot_recent_count =
+        rows.count do |row|
+          recent_ids.include?(row[:topic_id]) && Feed::Popular::SOURCES.exclude?(row[:source])
+        end
       eligible_ids =
         if snapshot_recent_count >= per_page_setting
           recent_ids

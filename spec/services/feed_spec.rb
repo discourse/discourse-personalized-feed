@@ -241,15 +241,40 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     expect(next_visit[:rows]).to be_empty
   end
 
-  it "leaves an unprepared or sparse feed unpadded by Hot or generic topics" do
+  it "fills an unprepared, empty, or sparse feed with popular topics after personal matches" do
     TopicHotScore.create!(topic: related, score: 1000)
-    expect(described_class.call(user)).to be_empty
-
-    store_inventory(user.id, { candidates: [{ topic_id: seed.id, score: 0.1 }] })
-    expect(described_class.call(user).map { |row| row[:topic_id] }).to eq([seed.id])
+    popular = { topic_id: related.id, source: "popular" }
+    expect(described_class.call(user)).to eq([popular])
 
     store_inventory(user.id, { candidates: [] })
-    expect(described_class.call(user)).to be_empty
+    expect(described_class.call(user)).to eq([popular])
+
+    store_inventory(user.id, { candidates: [{ topic_id: seed.id, score: 0.1 }] })
+    expect(described_class.call(user).map { |row| row.slice(:topic_id, :source) }).to eq(
+      [{ topic_id: seed.id, source: "semantic" }, popular],
+    )
+  end
+
+  it "adds no popular fill when personal matches fill a page" do
+    TopicHotScore.create!(topic: Fabricate(:topic_with_op), score: 1000)
+    store_inventory(
+      user.id,
+      { candidates: [seed, related].map { |topic| { topic_id: topic.id, score: 1.0 } } },
+    )
+
+    rows = nil
+    stub_const(TopicQuery, :DEFAULT_PER_PAGE_COUNT, 2) { rows = described_class.call(user) }
+
+    expect(rows.map { |row| row[:topic_id] }).to contain_exactly(seed.id, related.id)
+  end
+
+  it "does not repeat a personal match in the popular fill" do
+    TopicHotScore.create!(topic: related, score: 1000)
+    store_inventory(user.id, { candidates: [{ topic_id: related.id, score: 1.0 }] })
+
+    expect(described_class.call(user).map { |row| row.slice(:topic_id, :source) }).to eq(
+      [{ topic_id: related.id, source: "semantic" }],
+    )
   end
 
   it "inserts fresh exploration at most once per ten positions while personal matches remain" do
@@ -266,6 +291,20 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     ).to match_array(matches.map(&:id))
     expect(rows.each_index.select { |index| rows[index][:source] == "fresh" }).to eq([9, 19])
     expect(rows.last[:source]).to eq("semantic")
+  end
+
+  it "prepares a pool without recommendations again after five minutes instead of an hour" do
+    store_inventory(
+      user.id,
+      { candidates: [{ topic_id: related.id, score: 0.0 }], prepared_at: Time.current.to_i },
+    )
+    expect { described_class.call(user) }.not_to change { Jobs::PersonalizedFeedPrepare.jobs.size }
+
+    freeze_time(5.minutes.from_now)
+
+    expect { described_class.call(user) }.to change { Jobs::PersonalizedFeedPrepare.jobs.size }.by(
+      1,
+    )
   end
 
   it "retries feedback preparation after the floor while the pool is still warm" do
