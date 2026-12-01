@@ -151,7 +151,8 @@ When fewer personal rows than one page survive, `Feed::Popular` appends a fill b
 request. One query reads the 200 highest core hot scores through the same guarded, eligible
 relation used for delivery, excluding rows already in the feed, under the two-second statement
 timeout; a timeout yields no fill. Topics in categories or tags the reader watches or tracks sort
-first (`followed`), the rest are `popular`, and fully read topics sort last. At most 100 fill rows
+first (`followed`), the rest are `popular`, and fully read topics sort last. A tag hidden from the
+reader is ignored, so neither the reason nor the order reveals it. At most 100 fill rows
 are kept. Followed topics outside the 200-row pool are not sought, which bounds the query on any
 site. Fill rows always follow personal rows, including archive matches: they are not counted when
 deciding whether archive topics may appear. They never count as personalized in the metrics. The

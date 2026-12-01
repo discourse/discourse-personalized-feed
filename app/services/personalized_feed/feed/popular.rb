@@ -53,7 +53,12 @@ module PersonalizedFeed
             topic_id if category_ids.include?(category_id)
           end
         if SiteSetting.tagging_enabled
-          tag_ids = TagUser.where(user_id: user.id, notification_level: levels).select(:tag_id)
+          followed_tags =
+            TagUser.where(user_id: user.id, notification_level: levels).select(:tag_id)
+          # A level can be set on a tag by name alone, so a tag hidden from the
+          # reader must not surface through a row's reason or rank.
+          tag_ids =
+            DiscourseTagging.filter_visible(Tag.where(id: followed_tags), user.guardian).select(:id)
           ids.concat(
             TopicTag.where(topic_id: pool.map(&:first), tag_id: tag_ids).distinct.pluck(:topic_id),
           )

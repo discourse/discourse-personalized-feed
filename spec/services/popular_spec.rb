@@ -44,6 +44,21 @@ RSpec.describe PersonalizedFeed::Feed::Popular do
       )
     end
 
+    it "treats a tracked tag as followed only for readers who can see it" do
+      hidden_tag = Fabricate(:tag)
+      Fabricate(:tag_group, permissions: { "staff" => 1 }, tag_names: [hidden_tag.name])
+      cool.tags << hidden_tag
+      moderator = Fabricate(:moderator, refresh_auto_groups: true)
+      [user, moderator].each do |reader|
+        TagUser.change(reader.id, hidden_tag.id, TagUser.notification_levels[:tracking])
+      end
+
+      expect(described_class.call(user)).to eq(
+        [hottest, warm, cool].map { |topic| { topic_id: topic.id, source: "popular" } },
+      )
+      expect(described_class.call(moderator).first).to eq({ topic_id: cool.id, source: "followed" })
+    end
+
     it "moves fully read topics after unread ones until they receive a new reply" do
       TopicUser.create!(user:, topic: hottest, last_read_post_number: hottest.highest_post_number)
 
