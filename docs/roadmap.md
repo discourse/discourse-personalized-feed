@@ -1,37 +1,78 @@
-# Release gates
+# Evaluating a Discourse pilot
 
-This is an experimental vertical slice, not a claim of production-quality ranking or validated
-large-site capacity.
+**Current recommendation.** Keep For you optional, alongside Latest. Start with a small
+group on a public community whose members expect the feature. The [offline evaluation](../benchmarks/replay/README.md)
+favored the combined signals over the individual inputs and favored chronological order
+over all of them for next-day participation. Public participation data says little about
+readers who seldom reply.
 
-## Before a broader pilot
+## Staff check
 
-- Evaluate both recommendation methods with representative readers on a consenting public
-  community. Inspect evidence coverage, missing vectors, sparse likes, repeated subjects and
-  empty-feed frequency.
-- Benchmark on realistic data: Postgres storage/write volume, Redis memory per active user,
-  vector retrieval, bootstrap and incremental action query plans, feed p95/p99 latency, and preparation queue capacity. Local
-  fixture improvements are recorded separately in `performance.md`.
-- Tune bounded-state budgets only with evidence; do not turn every heuristic into a setting.
-- Exercise mobile layouts, significant themes, and the newer-core optional homepage registry.
-- Improve the expired/evicted-snapshot error, while retaining stable populated lists.
-- Expand the reset/history UI for explicit more/less choices and prior dismissals.
-- Replace the narrow timing prepend with a supported core reading event if accepted upstream.
-- Add preparation-latency and queue-delay diagnostics alongside the method coverage and
-  empty-visit counters.
+1. Leave the homepage unchanged. Enable the plugin for staff and set excluded categories
+   and tags before adding pilot members. Check that background queues are running.
+2. Try an account with normal public reading history, a new account and a reader whose
+   interests are mostly private. Check the first page, its explanation, an excluded seed,
+   undo and a second page. Pick a public topic in Tune on the new account. Check that a
+   move into a private category removes both the candidate and any reason that uses it.
+3. Verify a small community with embeddings disabled. Inspect the supply of public topics
+   and actual graph, tag, category and vector contributions in the [report](metrics.md).
+   Broad support from one category may say very little about individual relevance.
+4. Inspect desktop, mobile and the community's own theme. Test a populated list during
+   a refresh, a lost snapshot and returning via browser history. Verify that any custom
+   row still offers a reason, keyboard access and a reliable view event.
+5. Compare queue delay and server list construction against baseline requests over peak
+   traffic. Check plans and memory on that site's scale using the [cost guide](performance.md).
+   The local fixture establishes no universal latency target.
 
-## Quality experiment
+## Questions for the pilot
 
-Compare shared-like and embedding recommendations within one site, with existing topic lists
-as a useful baseline. Group selection is not randomized and cannot establish causal lift.
-Use a deliberately scoped, sampled experiment to measure useful reading, discovery, return
-visits and dismissals. Do not reintroduce an exhaustive
-per-user interaction ledger to support a dashboard. Redis counters and their durable daily
-checkpoints are usage diagnostics, not engagement-lift measurement or A/B assignment.
+- Do active members open the feed and come back on another day? Do people with little
+  writing history get useful recommendations? Ask occasional and frequent readers.
+- Can they name a worthwhile discussion they would otherwise have missed? Check the
+  count of previously unvisited recommendations read for 30 seconds and how many fell
+  outside the newest ten public discussions.
+- Do repetitive authors or categories crowd out smaller interests? Compare the first
+  five positions, caught-up fraction, sources, evidence mix and age distribution with
+  reader feedback about repetition, stale answers and explanation quality.
+- If engagement looks weak, first separate poor readiness, little history, no eligible
+  matches, fill-only visits and actual empty pages. Inspect partial retrieval failures,
+  missing vectors and queue latency. A faster preparer cannot fix weak recommendations.
 
-## Deliberately out of scope
+Interview a small sample with consent. Ask what was useful, what felt intrusive, which
+recommendation they would remove and how they would correct it. Distinguish reading for
+pleasure from finding a short solution. Do not retain a per-reader browsing ledger to
+answer these questions.
 
-- Automatic replacement of populated feeds or continuous background-job polling. Empty
-  first visits use bounded readiness polling and one refresh when recommendations are ready.
-- Additional semantic feature flags for now.
-- Private-category retrieval, collaborative training, cross-instance activity pooling.
-- LLM labels for implicit interests, bespoke feed layouts, or replacing Latest by default.
+## Before claiming an improvement
+
+The built-in report is observational. A group selected for access can have unusually
+high activity. The activity comparison inside For you is a description of overlap.
+It does not observe how the same readers would have behaved on Latest.
+
+For a controlled evaluation, agree on a minimum useful effect and operating limits in
+advance. Power the test from the site's own baseline. Randomize eligible members once,
+stratifying by prior activity and whether they usually post. Compare equally prominent
+entry points for chronological and personalized discovery. Keep navigation and reading
+instrumentation comparable and do not force a homepage switch. Assignment and measurement
+for the control arm require a separate reviewed experiment. They are not enabled here.
+
+- **Primary outcome** can be the fraction of assigned members who open and read a
+  previously unvisited discussion for 30 seconds during a complete week. Count each
+  assigned member once, including those who never try the entry point.
+- **Secondary checks** include returns on a later day, reads beyond the chronological
+  top ten, short useful answers reported by readers, author and category concentration,
+  hides and negative preferences. Track displacement of other reading across the site.
+- **Guardrails** include unauthorized topics or explanations, empty visits, report
+  completeness, list p95 and p99, queue delay, statement timeouts, retries, Redis memory,
+  database write pressure and moderation reports. Disable access on any privacy failure.
+- Analyze by assigned reader, keep whole weekly cycles and show uncertainty. Predefine
+  how to handle missing telemetry and multiple outcomes. Report results even if Latest
+  wins. Avoid repeatedly tuning against the held-out proxy year.
+
+## Deployment and rollback
+
+Run additive migrations first. Drain old workers before the irreversible post-deployment
+cleanup of method settings, choices and alternate inventories. During a transition, older
+pages may require refresh. Retain a backup if reverting to method selection matters.
+Limit exposure by narrowing the allowed groups or disabling the plugin. Aggregate flush
+and expiry work continue while disabled. Leave Latest available throughout.

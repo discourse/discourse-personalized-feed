@@ -1,5 +1,8 @@
 # Collaborative filtering for the Discourse personalized feed
 
+> Historical design notes. The current [unified ranker](unified-ranking.md) incorporates
+> this graph alongside other signals. The method-selection proposals below are superseded.
+
 Research assessment, October 30, 2026. Source inspection refers to plugin revision
 `de2f230`; recommendations below are proposals, not measured ranking improvements.
 

@@ -42,8 +42,7 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
     freeze_time
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
-    SiteSetting.personalized_feed_collaborative_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
-    SiteSetting.ai_embeddings_enabled = false
+    SiteSetting.ai_embeddings_enabled = false if SiteSetting.respond_to?(:ai_embeddings_enabled=)
     reader = Fabricate(:user, refresh_auto_groups: true)
     likers = Fabricate.times(100, :user)
     topics = Fabricate.times(100, :topic_with_op)
@@ -103,7 +102,7 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
           last_visited_at: Time.current,
         )
       end
-    PersonalizedFeed::State.activate(reader)
+    PersonalizedFeed::State.enable_processing(reader)
     3.times do |index|
       freeze_time(6.minutes.from_now) if index.positive?
       Discourse.cache.clear if index.zero?

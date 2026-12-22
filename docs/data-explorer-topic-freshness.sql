@@ -38,6 +38,7 @@ WITH settings AS (
     AND t.deleted_at IS NULL
     AND c.read_restricted = FALSE
     AND NOT EXISTS (SELECT 1 FROM categories about WHERE about.topic_id = t.id)
+    AND NOT EXISTS (SELECT 1 FROM shared_drafts draft WHERE draft.topic_id = t.id)
     AND NOT (t.category_id::text = ANY(s.excluded_categories))
     AND NOT EXISTS (
       SELECT 1

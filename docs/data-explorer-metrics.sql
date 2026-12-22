@@ -1,4 +1,5 @@
--- Daily personalized feed aggregates, retained for 90 UTC calendar days.
+-- Daily cross-version totals, retained for 90 UTC calendar days. For unified-feed
+-- readiness and sustained reads, see data-explorer-unified.sql.
 -- A scheduled job snapshots cumulative Redis counters every 15 minutes, including
 -- while the plugin is disabled. Run after migrations and the first flush.
 -- No per-user/topic event ledger or historical backfill is stored. Missing days
@@ -8,10 +9,10 @@
 -- first_saved_at shows when the oldest retained daily row was first persisted;
 -- first_retained_day is the earliest observed day still retained, not a promise
 -- of complete measurement since that date. Today's row remains partial.
--- minutes_since_last_flush is the row's snapshot age; old days naturally stop
--- refreshing once their Redis counters expire after 30 days.
+-- minutes_since_last_flush is the age of the last changed checkpoint.
+-- Unchanged days keep their previous timestamp, even during a successful flush.
 -- Users are omitted: daily distinct counts cannot be summed into weekly uniques.
--- The admin's approximate 7-day users figure is a live Redis HLL union and may
+-- The admin's approximate 7- or 28-day users figure is a live Redis HLL union and may
 -- reset after Redis loss even while the SQL event totals remain available.
 -- Availability and share use only measured first pages. Older visit counters
 -- may predate first-page measurement, so sessions is not the denominator.
@@ -21,7 +22,7 @@
 -- not visits that displayed archive topics. A search may return no matches.
 SELECT
   day,
-  sessions AS feed_visits,
+  sessions AS snapshots_created,
   measured_visits,
   eligible_personalized_visits,
   ROUND(

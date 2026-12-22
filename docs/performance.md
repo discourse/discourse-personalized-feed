@@ -1,162 +1,172 @@
-# Local cost probe
+# Cost of one unified feed
 
-`benchmarks/feed_spec.rb` constructs 120 public fixture topics and a warm prepared inventory,
-then measures three list-construction calls for Latest, personalized page one, and page two.
-It subscribes to both ActiveRecord and MiniSql notifications and counts instantiated Topics.
-It does **not** measure full HTTP/serialization latency, vector-search throughput, concurrency,
-production cardinalities, or p95/p99. Values vary with the dev host's load.
+## Reading these measurements
 
-On the dedicated dv container, Discourse `a75083f14a`:
+These are local cost probes from December 22, 2026. Core `8ad29adc06c`, this plugin,
+the bundled plugins, Ruby 4.0.7, PostgreSQL 16.14 with pgvector 0.8.5 and Redis 7.2.6
+ran on the same Apple M4 Pro with 48 GiB of memory. All topics, vectors and likes
+in this test were generated. See the [separate relevance experiment](../benchmarks/replay/README.md).
 
-| Construction | Prior prototype | Bounded state, corrected query | Topic objects, before → after |
-| --- | --- | --- | --- |
-| Latest | 8–9 ms | 7–9 ms | 30 → 30 |
-| Personalized first page | 62–69 ms | 17–19 ms | 238 → 30 |
-| Personalized second page | 43–44 ms | 8–9 ms | 89 → 30 |
+**The first page costs more than Latest.** Budget for both the web request and a
+background preparation when a pool is missing or due. Workload, database statistics,
+permissions, plugins and cache effectiveness will differ between sites.
 
-First-page SQL: 14 statements / 2 writes before; 15 statements / **0 writes** after.
-Second-page SQL: 7 statements / 1 write before; 7 statements / **0 writes** after.
-The extra first-page read serializes enabling processing with state invalidation; it is not a write to the user row.
+- Timings are elapsed milliseconds from a monotonic clock, with nearest-rank
+  percentiles. The probes run sequentially inside transactional tests.
+- A page covers server list construction, including ranking, applicable list delivery
+  checks and issue accounting. It excludes HTTP, serialization, network and browser
+  work. A preparation covers `Feed::Prepare.call`, excluding Sidekiq queue delay.
+- SQL counts use Active Record and MiniSql notifications. They exclude cache hits,
+  schema and transaction events. They include configuration statements such as
+  `SET LOCAL`. Writes count top-level inserts, updates and deletes. Maxima are per call.
+- A cold preparation has empty Discourse caches. A warm one reuses neighbors and
+  supply counts. Both prepare new readers with the same twelve interests. Database
+  buffers and operating system caches can be warm throughout.
 
-The reading-buffer service changed from 6 SQL statements (including an upsert) to **zero SQL**,
-no enqueue, and one atomic Redis buffer operation. The latest three local samples were
-0.09–0.12 ms, versus roughly 2–4 ms before. The surrounding core reading operations and
-feature/group gate are not included in that incremental service measurement.
+## Generated forum
 
-An intermediate ID-only implementation still had poor latency. `EXPLAIN (ANALYZE, BUFFERS)`
-identified a redundant `topics.id IN (SELECT topics.id ...)` semi-join doing repeated scans.
-Applying the plugin eligibility conditions directly to the core guarded relation eliminated
-that plan, without dropping permission, exclusion, mute, or delivery-time checks.
+[Scale probe](../benchmarks/scale_spec.rb) with 100,000 one-post topics over a year,
+2,000,280 likes from 5,000 accounts, ten categories, 23 tags and one Hot score per
+topic. Eleven interests have 20 likers each and one has 300. Half-precision vectors
+have 384 random dimensions. The vector run uses Discourse AI's own search indexes.
+The second run disables embeddings on a fresh copy of the test database.
 
-## Local probe before the storage split, 2026-10-19
+| Embeddings | Operation | Samples | p50 ms | p95 ms | Max SQL | Max writes | Max topics loaded |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Enabled | Cold job | 30 | 636.541 | 683.05 | 214 | 2 | 12 |
+| Enabled | Cached job | 30 | 96.926 | 114.356 | 41 | 2 | 12 |
+| Enabled | Latest | 100 | 16.133 | 22.325 | 9 | 0 | 30 |
+| Enabled | For you | 100 | 64.687 | 77.992 | 21 | 0 | 30 |
+| Enabled | For you, new reader | 100 | 35.735 | 46.45 | 24 | 0 | 30 |
+| Disabled | Cold job | 30 | 349.998 | 410.321 | 90 | 2 | 12 |
+| Disabled | Cached job | 30 | 84.852 | 110.157 | 37 | 2 | 12 |
+| Disabled | Latest | 100 | 18.128 | 22.945 | 9 | 0 | 30 |
+| Disabled | For you | 100 | 61.054 | 71.624 | 20 | 0 | 30 |
+| Disabled | For you, new reader | 100 | 37.813 | 49.862 | 22 | 0 | 30 |
 
-On the local development host, Core `0d2e57325b5` and the plugin working tree based on
-`f0715cea85d` with retained inventory and background refresh changes:
+The new reader has no saved profile and can receive Hot results while awaiting
+preparation. Repeated page measurements reuse the same reader. “Topics loaded” counts
+Active Record Topic objects. Bounded ID and score queries can touch many more rows.
 
-| Construction | Three-sample range | SQL statements | SQL writes | Topic objects |
-| --- | --- | --- | --- | --- |
-| Latest | 21.98–26.71 ms | 8 | 0 | 30 |
-| Personalized first page | 47.38–63.22 ms | 15 | 0 | 30 |
-| Personalized second page | 22.89–31.83 ms | 7 | 0 | 30 |
+### Query plans and tradeoffs
 
-Reading-buffer service samples were 1.38, 0.19 and 0.15 ms, with zero SQL statements.
-The probe passed (1 example, seed 4426). Different hosts and Core versions make these
-timings unsuitable for a regression comparison with the earlier container results.
+- `EXPLAIN (ANALYZE, BUFFERS)` on the first cold build showed the activity expression
+  index for recent discussions, the ordered Hot index for fallback, and the vector
+  HNSW index for each of the three age bands. Run `ANALYZE` on the whole fixture.
+  Incomplete statistics on the category table alone changed the join order here.
+- In an early 100,000-topic run two broad bands pulled every vector in the date range
+  into a sort for each seed. Using a correlated eligibility check with an `OFFSET 0`
+  boundary lets PostgreSQL check the nearest vectors as it visits them. The 36 searches
+  together went from roughly 2.38 s to 0.28 s in two diagnostic runs. This is an
+  observed plan choice. Verify it with each site's model, index and filters. The
+  approximate index can return fewer results than requested on selective filters.
+- The shared-like query loads the distinct eligible topics from the sampled histories
+  via primary key. The popularity of the seed and the history of each liker still
+  matter. A 200-row result limit inside a lateral join does not cap the rows visited
+  to find those likes.
+- A separate optional test created a partial covering index for likes ordered by user
+  and time. It reduced execution of the popular-seed query from 135 to 77 ms in that
+  fixture and occupied 81,182,720 bytes. The plugin leaves that index out. Measure
+  write overhead and the actual mix of cold seeds before considering an index on a
+  core table. Reusing the test database after large rolled-back inserts increased
+  costs substantially until vacuum caught up. Use a fresh one for comparisons.
 
-The inventory contains 119 candidates, and the embedding model key is stubbed. This omits
-real model-configuration checks as well as embedding retrieval. The browser also awaits
-`/personalized-feed/preferences.json` after loading the list; at this revision that endpoint
-calculated seeds synchronously, including activity queries and a history bootstrap until
-preparation had published. This additional request is outside the probe. Returning lightweight status with
-the list and loading detailed seeds when the preferences modal opens would remove that work
-from ordinary feed navigation.
+## A full inventory and page turns
 
-## Local probe after the storage split, 2026-10-19
+[Full inventory probe](../benchmarks/feed_spec.rb) with 300 personal candidates, three
+supporting signals per topic, four seeds and no model lookup. The first page follows
+three warmups. Page two repeatedly requests an already issued page to exercise stable
+pagination. The event probe exposes 100 distinct rows one at a time. The reading probe
+calls the incremental buffer service without an open to attribute. Core timing work
+and the feature and group checks surrounding that service are outside the measurement.
 
-The same fixture now reads prepared inventory from Postgres:
+| Operation | Samples | p50 ms | p95 ms | Max SQL | Max writes | Max topics loaded |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Latest | 100 | 14.785 | 19.21 | 8 | 0 | 30 |
+| For you, page 1 | 100 | 52.847 | 61.206 | 16 | 0 | 30 |
+| For you, page 2 | 100 | 32.277 | 38.132 | 10 | 0 | 30 |
+| One exposure | 100 | 0.564 | 1.457 | 0 | 0 | 0 |
+| One reading increment | 100 | 0.093 | 0.108 | 0 | 0 | 0 |
 
-| Construction | Three-sample range | SQL statements | SQL writes | Topic objects |
-| --- | --- | --- | --- | --- |
-| Latest | 38.99–41.99 ms | 8 | 0 | 30 |
-| Personalized first page | 36.65–45.41 ms | 17 | 0 | 30 |
-| Personalized second page | 21.70–23.74 ms | 7 | 0 | 30 |
+With three snapshots retained, all 300 topics issued on one of them and 100 exposures,
+the selected per-reader keys used 39,352 bytes by Redis `MEMORY USAGE`. This includes
+25,678 bytes of mutable snapshot data and 5,646 bytes of compressed rankings before
+allocator overhead. The state row's profile and candidate JSONB occupied 16,225 bytes
+by `pg_column_size`. Candidate JSON alone serialized to 77,536 bytes. These measurements
+exclude database row and index overhead, shared caches, job queues and site-wide sketches.
+A member with different signal overlap or more issued pages will have a different footprint.
 
-The first page adds two database reads for inventory and refresh status. Reading-buffer samples
-were 0.65, 0.27 and 0.17 ms, still with zero SQL. The probe passed (1 example, seed 40777).
-Host load varied, including a concurrent lint run; these timings do not establish a speedup or
-production capacity. Query counts and the absence of browsing-time SQL writes are the useful
-structural checks. Background preparation and periodic reporting do write to Postgres.
+The first page reuses permission and tag lookups only within the request. Each
+pagination request loads them again. Compressed rankings are separate from mutable
+issue and attribution data. Opening a row or reporting a view never loads the ranking.
+The database still receives preparation, feedback, metric checkpoint and cleanup writes.
 
-Preferences now read the saved profile and current explicit choices, avoiding the historical
-activity scan during navigation. The additional HTTP request remains outside this probe.
-The storage split was chosen for durable prepared state, reduced retained Redis payload, and
-SQL reporting, not on evidence that Postgres is faster than Redis.
+## Real browser check
 
-## Collaborative retrieval probe, 2026-10-30
+The [reading probe](../benchmarks/spec/system/reading_spec.rb) exercises the path from a
+real browser to the report. It prepares a public match without embeddings, waits for a
+measured view, follows the topic link, and waits for Discourse to flush post timings.
+The check requires 30 seconds of actual post time and verifies a single sustained read
+against its source, evidence, position and discovery group. It can take over a minute,
+so it runs separately from the usual system tests.
 
-`benchmarks/collaborative_spec.rb` creates 100 public topics, 100 likers and 2,000 likes.
-The sampled seed has 13 likers, and preparation uses three reading-derived seeds with
-embeddings disabled. The local transactional probe measured:
+## Smaller test cases
 
-| Operation | Sample range | SQL statements | SQL writes | Candidates |
-| --- | --- | --- | --- | --- |
-| Cold neighbors, three samples | 8.20–13.64 ms | 11 | 0 | 58 |
-| Cached neighbors, three samples | 1.74–1.87 ms | 2 | 0 | 58 |
-| Cold preparation, one sample | 118.79 ms | 62 | 2 | 92 |
-| Cached preparation, two samples | 55.61–63.13 ms | 42 | 2 | 92 |
+- [All four signals](../benchmarks/unified_spec.rb) with 360 topics, 8,000 likes, 200
+  likers and 384-dimensional vectors. Twenty cold jobs had median 435 ms, p95 462 ms,
+  at most 214 statements. Twenty warm jobs had median 83 ms, p95 100 ms, at most 41
+  statements. Both paths made two writes per job and loaded 12 seed topics.
+- [Shared-like lookup](../benchmarks/collaborative_spec.rb) with 100 topics, 100 likers
+  and 2,000 likes. Three cold calls took 6.84–16 ms and three cached calls took 1.84–1.92 ms.
+  All returned 58 matches. The standalone cached path made two SQL reads to recheck
+  eligibility. The unified worker checks the set of seeds and candidates in bulk.
 
-The cached neighbor path skips graph retrieval but rechecks current topic eligibility.
-`EXPLAIN (ANALYZE, BUFFERS)` on the actual graph query reported 2.4 ms planning and
-1.648 ms execution. PostgreSQL used the post-action post index for seed evidence and
-the user index for each liker's history, processing 260 sampled history rows. Small
-topic/post tables used sequential scans; this fixture did not scan all post actions or
-construct all topic pairs. A larger or skewed dataset may choose a different plan.
+## Reproduction
 
-These are synthetic local measurements, not full HTTP latency, production capacity,
-concurrency results, or recommendation-quality evidence. The random connected graph does
-not establish useful coverage on a real community with sparse likes. Reproduce with
-`LOAD_PLUGINS=1 bin/rspec plugins/discourse-personalized-feed/benchmarks/collaborative_spec.rb`
-from the Core checkout.
+Run from Core using a **disposable migrated test database**. The large probe bulk
+inserts data, updates planner statistics, builds test indexes and advances sequences.
+Transaction rollback removes the inserted rows but can leave gigabytes of disk use.
+Use a new database for each scale run and remove it after disconnecting. Use local
+test services and an isolated test Redis namespace. The probes clear the test cache.
+The standard plugin suite does not include these files.
 
-## Structural guarantees versus unmeasured scale
+```sh
+export RAILS_ENV=test LOAD_PLUGINS=1
+plugin=plugins/discourse-personalized-feed
+# Set RAILS_DB to the name of the disposable database before running.
+: "${RAILS_DB:?Set a disposable test database}"
+PF_SAMPLES=100 bin/rspec "$plugin/benchmarks/feed_spec.rb"
+PF_PREPARATIONS=20 bin/rspec "$plugin/benchmarks/unified_spec.rb"
+bin/rspec "$plugin/benchmarks/collaborative_spec.rb"
+bin/rspec "$plugin/benchmarks/spec/system/reading_spec.rb"
 
-### Freshness retrieval probe, 2026-10-26
+# On separate fresh databases, once per setting of PF_VECTORS.
+PF_SCALE=100000 PF_SAMPLES=100 PF_PREPARATIONS=30 PF_VECTORS=1 \
+  PF_TRACE=1 bin/rspec "$plugin/benchmarks/scale_spec.rb"
+```
 
-The 120-topic warm-inventory probe after age-band retrieval changes measured:
+Use `PF_VECTORS=0` to test the path without embeddings. `PF_TRACE=1` times SQL in
+the first sample of each operation, including the actual MiniSql database call.
+`PF_EXPLAIN=1` emits full JSON plans, and `PF_LIKE_INDEX=1` repeats the two graph
+plans with the experimental index in the rolled-back transaction. `PF_PROFILE=1`
+adds a StackProf wall-clock profile to the full inventory probe. The synthetic
+fixture and measurements belong on a test machine.
 
-| Construction | Three-sample range | SQL statements | SQL writes | Topic objects |
-| --- | --- | --- | --- | --- |
-| Latest | 16.45–22.88 ms | 8 | 0 | 30 |
-| Personalized first page | 35.99–37.69 ms | 17 | 0 | 30 |
-| Personalized second page | 24.16–30.05 ms | 7 | 0 | 30 |
+## Before expanding a pilot
 
-An additional transactional probe inserted 5,000 synthetic public topics across 1,500 days.
-`EXPLAIN (ANALYZE, BUFFERS)` confirmed that the newest-50 query used
-`idx_topics_personalized_feed_activity`, with 0.079 ms execution time and no full topic sort.
-The uncached population summary took 6.35 ms including Ruby/database overhead. These are local
-fixture observations, not production latency estimates or a validation of million-topic sites.
-Vector integration tests use stored vectors with both cosine and inner-product distance;
-they establish retrieval behavior, not production recall or cold-cache throughput.
-
-### Remaining scale qualification
-
-The October 19 and 26 timings above predate collaborative retrieval and removal of Hot.
-They are historical probes, not measurements of the current request or preparation pipeline.
-
-- No SQL row per serve, exposure, open or reading increment.
-- Fixed budgets for derived user state and independent TTLs for transient data.
-- Preparation follows active feed use plus bounded warming of recently active eligible users;
-  it never sweeps all allowed accounts or enqueues from every reading callback.
-- Capped per-user/site preparation concurrency via expiring owner leases and fenced publication.
-- Only page-sized Topic hydration.
-
-These do not make costs independent of active-user count. Postgres storage and write volume,
-Redis memory, large-site query plans,
-cache hit rates, first-bootstrap scans, vector retrieval cost and queue capacity still need
-representative production-sized benchmarking before a broad rollout.
-
-Specific capacity questions remain:
-
-- Each populated new snapshot fetches the shared recent-topic exploration pool. Their result sizes are capped,
-  but query work still depends on production data and eligibility filters.
-- A snapshot with less than a page of personal rows also runs the popular fill: one query over
-  core's hot scores limited to 200 rows, plus the reader's category and tag notification levels.
-  Its plan on large or mostly restricted sites is unmeasured; the two-second timeout bounds it.
-- Only two preparation leases are available per site. A job that cannot acquire a slot exits;
-  bounded retries and explicit retry handle contention. One slot is reserved from speculative
-  warming. This protects the database but can
-  delay fresh personalization during bursts. Measure preparation duration, slot contention,
-  queue delay and inventory age before changing the concurrency cap.
-- A preparation can perform up to 54 vector searches: three age bands for each of 12 seeds,
-  one archive pass per seed when needed, and one all-age pass for each of six negative seeds.
-  Shared one-hour caching helps, but cold-cache throughput is unmeasured; the two-second timeout
-  applies to each search, and the existing worker lease still fences long-running preparation.
-- Prepared pools and profiles now occupy Postgres storage with indexed expiry cleanup.
-  Measure JSONB update volume, cleanup cost and database cache behavior at realistic user counts.
-- Redis still holds snapshots, exposures, pending/captured reading, counters and shared caches.
-  Per-user caps remain fixed, but total Redis memory and event-processing load grow with feed use.
-
-Data Explorer can inspect feedback, prepared pools and saved daily delivery totals. Queue
-behavior, Redis memory and request latency still require application/Sidekiq/Redis monitoring
-or a representative load test. The backend suite covers publication/acknowledgement failures,
-Redis reset, stale workers, expiry and concurrent metric flushes; it is not a load test.
+1. Observe web p50, p95 and p99, SQL time, timeouts, list refresh behavior and
+   serialization on the site's own topic lists. Include sites with large private
+   areas, exclusions, unusual topic-list joins and members who mute many tags.
+2. Inspect peak demand and warm work separately. Two expiring leases limit simultaneous
+   preparation per site. Only one can be used by speculative work. Measure queue delay,
+   contention, retries, stale pools and failure rates before raising throughput.
+3. With 12 positive and six negative seeds a cold job can run 54 vector searches
+   (36 banded, 12 archive, six all-age) and 30 shared-like searches. The two-second
+   statement timeout applies to individual searches. A complete job can run longer.
+   Measure actual hit rates, archive demand, vector coverage and first-profile scans.
+4. Monitor Redis memory and script latency, Postgres JSONB writes, table bloat, WAL,
+   index use and cleanup. Look at peak active readers over the different expiry periods.
+   A per-reader bound does not cap site-wide costs.
+5. Compare real outcomes and service costs over whole weekly cycles. See the
+   [pilot plan](roadmap.md), [retention and concurrency model](architecture.md)
+   and [report definitions](metrics.md).
