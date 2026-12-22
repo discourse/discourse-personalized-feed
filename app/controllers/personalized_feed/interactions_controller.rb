@@ -30,29 +30,40 @@ module PersonalizedFeed
         raise Discourse::InvalidParameters.new(:mode)
       end
       RateLimiter.new(current_user, "personalized-feed-feedback", 30, 1.minute).performed!
-      User.transaction do
-        User.lock.find(current_user.id)
-        feedback = Feedback.find_or_initialize_by(user_id: current_user.id, topic_id: topic.id)
-        case mode
-        when "dismiss"
-          feedback.dismissed = true
-        when "undo"
-          feedback.dismissed = false
-        when "exclude_seed"
-          feedback.excluded_seed = true
-        when "restore_seed"
-          feedback.excluded_seed = false
-        when "more"
-          feedback.affinity = 1
-        when "less"
-          feedback.affinity = -1
-        when "automatic"
-          feedback.affinity = 0
+      changed =
+        User.transaction do
+          User.lock.find(current_user.id)
+          feedback = Feedback.find_or_initialize_by(user_id: current_user.id, topic_id: topic.id)
+          case mode
+          when "dismiss"
+            feedback.dismissed = true
+          when "undo"
+            feedback.dismissed = false
+          when "exclude_seed"
+            feedback.excluded_seed = true
+          when "restore_seed"
+            feedback.excluded_seed = false
+          when "more"
+            feedback.affinity = 1
+          when "less"
+            feedback.affinity = -1
+          when "automatic"
+            feedback.affinity = 0
+          end
+          next false unless feedback.has_changes_to_save?
+          if feedback.neutral?
+            next false if feedback.new_record?
+            feedback.destroy!
+          else
+            feedback.save!
+          end
+          Feed::Snapshot.invalidate(current_user.id, new_interest: mode == "more")
+          true
         end
-        feedback.save!
-        Feed::Snapshot.invalidate(current_user.id)
+      if changed
+        Feed::Metrics.record(current_user.id, "feedback_#{mode}": 1)
+        Feed::Scheduler.after_feedback(current_user)
       end
-      Feed::Prepare.enqueue(current_user)
       render json: success_json
     end
 

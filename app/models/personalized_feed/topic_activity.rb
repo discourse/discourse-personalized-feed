@@ -78,6 +78,16 @@ module PersonalizedFeed
       AGE_COUNTERS[[30, 180, 365].index { |days| age <= days } || 3]
     end
 
+    # A newly published topic can still be awaiting its vector or its
+    # first shared likes. Retry empty searches at the empty-pool interval.
+    def self.cached_neighbors(key)
+      result = Discourse.cache.read(key)
+      return result if result
+      result = with_timeout { yield }
+      Discourse.cache.write(key, result, expires_in: result.fetch(:ids).empty? ? 5.minutes : 1.hour)
+      result
+    end
+
     def self.with_timeout
       ActiveRecord::Base.transaction(requires_new: true) do
         previous = DB.query_single("SHOW statement_timeout").first

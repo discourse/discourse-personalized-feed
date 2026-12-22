@@ -8,17 +8,43 @@ RSpec.describe PersonalizedFeed::Feed::Metrics do
 
   describe ".record" do
     it "records bounded, expiring counters and visitor sketches without SQL" do
-      queries = track_sql_queries { described_class.record(1, sessions: 1, exposed: 3) }
+      queries = track_sql_queries { described_class.record(1, sessions: 1, visits: 1, exposed: 3) }
 
       expect(queries).to be_empty
       expect(Discourse.redis.hgetall(key)).to include("sessions" => "1", "exposed" => "3")
       expect(Discourse.redis.ttl(key)).to be_between(1, described_class::TTL.to_i)
-      expect(Discourse.redis.ttl("pf:v4:visitors:#{day.iso8601}")).to be_between(
+      expect(Discourse.redis.ttl("pf:v5:visitors:#{day.iso8601}")).to be_between(
         1,
         described_class::TTL.to_i,
       )
       expect(described_class.summary[:users]).to eq(1)
     end
+  end
+
+  it "counts readers once per period and only recognizes a return on a different day within a week" do
+    SiteSetting.personalized_feed_enabled = true
+    SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
+    visitor = Fabricate(:user, refresh_auto_groups: true)
+    PersonalizedFeed::State.enable_processing(visitor)
+    2.times { described_class.record(visitor.id, visits: 1, discovery_reads: 2) }
+    expect(described_class.summary).to include(
+      users: 1,
+      returning_users: 0,
+      discovery_readers: 1,
+      discovery_reads: 4,
+    )
+    freeze_time 8.days.from_now
+    described_class.record(visitor.id, visits: 1)
+    expect(described_class.summary(period: 28)).to include(users: 1, returning_users: 0)
+    freeze_time 7.days.from_now
+    2.times { described_class.record(visitor.id, visits: 1) }
+    expect(described_class.summary).to include(users: 1, returning_users: 1, discovery_readers: 0)
+    expect(described_class.summary(period: 28)).to include(
+      users: 1,
+      returning_users: 1,
+      discovery_readers: 1,
+    )
+    expect(Discourse.redis.ttl(PersonalizedFeed::State.key(visitor.id))).to be_positive
   end
 
   describe ".flush_day!" do
@@ -36,6 +62,19 @@ RSpec.describe PersonalizedFeed::Feed::Metrics do
       expect(row.attributes.slice(*expected.keys)).to eq(expected)
       expect(row.last_flushed_at).to eq_time(Time.current)
       expect(PersonalizedFeed::DailyMetric.where(day:).count).to eq(1)
+    end
+
+    it "leaves an unchanged checkpoint alone until new measurements arrive" do
+      described_class.record(1, sessions: 1, visits: 1, tag_topics_served: 2)
+      described_class.flush_day!(day)
+      row = PersonalizedFeed::DailyMetric.find_by!(day:)
+      freeze_time(15.minutes.from_now)
+
+      expect { described_class.flush_day!(day) }.not_to change { row.reload.last_flushed_at }
+
+      described_class.record(1, discovery_reads: 1)
+      expect { described_class.flush_day!(day) }.to change { row.reload.last_flushed_at }
+      expect(row.diagnostics["discovery_reads"]).to eq(1)
     end
 
     it "retains saved totals when Redis is lost and counts a recreated day's hash separately" do
@@ -96,48 +135,31 @@ RSpec.describe PersonalizedFeed::Feed::Metrics do
   end
 
   describe ".summary" do
-    it "retains method coverage and empty visits independently after Redis loss" do
-      described_class.record(
-        1,
-        described_class.method_counts(
-          "semantic",
-          visits: 3,
-          eligible_visits: 2,
-          empty_visits: 1,
-          personalized_topics: 8,
-        ),
-      )
-      described_class.record(
-        1,
-        described_class.method_counts(
-          "collaborative",
-          visits: 4,
-          eligible_visits: 1,
-          empty_visits: 3,
-          personalized_topics: 5,
-        ),
-      )
-      described_class.flush!
-      Discourse.redis.del("pf:v4:metrics:#{Time.current.utc.to_date.iso8601}")
-
-      expect(described_class.summary[:by_method]).to include(
-        "semantic" =>
-          include(visits: 3, eligible_visits: 2, empty_visits: 1, personalized_topics: 8),
-        "collaborative" =>
-          include(visits: 4, eligible_visits: 1, empty_visits: 3, personalized_topics: 5),
-      )
+    it "preserves diagnostics across mixed-version flushes and a Redis reset" do
+      described_class.record(1, visits: 3, combined_topics_served: 2, unknown_counter: 10)
+      described_class.flush_day!(day)
+      row = PersonalizedFeed::DailyMetric.find_by!(day:)
+      expect(row.diagnostics).to eq("visits" => 3, "combined_topics_served" => 2)
+      row.update!(redis_checkpoint: { "sessions" => 0 })
+      described_class.record(1, visits: 2)
+      2.times { described_class.flush_day!(day) }
+      Discourse.redis.del(key)
+      described_class.record(1, visits: 1)
+      expect(described_class.summary).to include(visits: 6, combined_topics_served: 2)
+      described_class.flush_day!(day)
+      expect(row.reload.diagnostics).to eq("visits" => 6, "combined_topics_served" => 2)
     end
 
     it "combines durable counters with live increments and unions visitors across seven days" do
       now = Time.current
       freeze_time(1.day.ago)
-      described_class.record(1, sessions: 2, served: 4)
+      described_class.record(1, sessions: 2, visits: 2, served: 4)
       described_class.flush_day!(Time.current.utc.to_date)
       freeze_time(now)
-      described_class.record(1, sessions: 1)
-      described_class.record(2, sessions: 1)
+      described_class.record(1, sessions: 1, visits: 1)
+      described_class.record(2, sessions: 1, visits: 1)
       described_class.flush_day!(day)
-      described_class.record(2, sessions: 1, served: 2)
+      described_class.record(2, sessions: 1, visits: 1, served: 2)
 
       result = nil
       queries = track_sql_queries { result = described_class.summary }
@@ -149,10 +171,10 @@ RSpec.describe PersonalizedFeed::Feed::Metrics do
     it "excludes days before the seven-day window even when their SQL counters remain" do
       now = Time.current
       freeze_time(7.days.ago)
-      described_class.record(1, sessions: 4)
+      described_class.record(1, sessions: 4, visits: 4)
       described_class.flush_day!(Time.current.utc.to_date)
       freeze_time(now)
-      described_class.record(2, sessions: 1)
+      described_class.record(2, sessions: 1, visits: 1)
 
       expect(described_class.summary).to include(sessions: 1, users: 1)
     end

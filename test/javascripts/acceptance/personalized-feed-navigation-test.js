@@ -21,21 +21,13 @@ for (const mobile of [false, true]) {
       }
 
       needs.pretender((server, helper) => {
-        server.get("/personalized.json", () =>
-          helper.response(cloneJSON(DiscoveryFixtures["/latest.json"]))
-        );
-        server.get("/personalized-feed/status.json", () =>
-          helper.response({
-            recommendation_method: "semantic",
+        server.get("/personalized.json", () => {
+          const fixture = cloneJSON(DiscoveryFixtures["/latest.json"]);
+          fixture.topic_list.personalized_feed_status = {
             preparation_status: "ready",
-          })
-        );
-        server.get("/personalized-feed/preferences.json", () =>
-          helper.response({
-            embeddings_available: true,
-            seeds: [],
-          })
-        );
+          };
+          return helper.response(fixture);
+        });
         server.post("/personalized-feed/events", () => [204, {}, ""]);
         server.get("/tag/12/notifications.json", () =>
           helper.response({

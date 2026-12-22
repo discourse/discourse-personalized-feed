@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 RSpec.describe PersonalizedFeed::Activity::RecordReading do
-  fab!(:user) { Fabricate(:user, refresh_auto_groups: true) }
+  fab!(:user) { Fabricate(:user, refresh_auto_groups: true, created_at: 2.days.ago) }
   fab!(:topic, :topic_with_op)
   before do
     SiteSetting.personalized_feed_enabled = true

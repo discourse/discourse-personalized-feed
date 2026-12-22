@@ -8,7 +8,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
     PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
-    PersonalizedFeed::Semantic::Neighbors.stubs(:call).returns([])
+    semantic_provider.stubs(:call).returns([])
     PersonalizedFeed::State.enable_processing(user)
   end
 
@@ -75,7 +75,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
       topic_id: topic.id,
       msecs: 30_000,
     )
-    PersonalizedFeed::Semantic::Neighbors.stubs(:call).raises(StandardError, "retrieval failed")
+    semantic_provider.stubs(:call).raises(StandardError, "retrieval failed")
     expect { described_class.call(user) }.to raise_error(StandardError, "retrieval failed")
     token = PersonalizedFeed::State.read(user.id, "batch")[:token]
     PersonalizedFeed::Activity::RecordReading.call(
@@ -83,7 +83,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
       topic_id: topic.id,
       msecs: 20_000,
     )
-    PersonalizedFeed::Semantic::Neighbors.stubs(:call).returns([])
+    semantic_provider.stubs(:call).returns([])
 
     described_class.call(user)
 

@@ -13,6 +13,42 @@ export default class PersonalizedFeedTracker extends Service {
   sent = new Set();
   flushTimer;
 
+  #rows = new Map();
+  #observer;
+
+  #visibilityChanged = () => {
+    for (const state of this.#rows.values()) {
+      this.#schedule(state);
+    }
+    if (document.visibilityState === "hidden") {
+      this.flush(true);
+    }
+  };
+
+  #intersections = (entries) => {
+    for (const entry of entries) {
+      const state = this.#rows.get(entry.target);
+      if (!state) {
+        continue;
+      }
+      const visible = entry.isIntersecting && entry.intersectionRatio >= 0.5;
+      if (visible !== state.visible) {
+        state.visible = visible;
+        this.#schedule(state);
+      }
+    }
+  };
+
+  willDestroy() {
+    this.#disconnect();
+    for (const state of this.#rows.values()) {
+      clearTimeout(state.timer);
+    }
+    this.#rows.clear();
+    clearTimeout(this.flushTimer);
+    super.willDestroy(...arguments);
+  }
+
   record(topicId, snapshot, kind) {
     if (!snapshot || !topicId) {
       return;
@@ -63,43 +99,54 @@ export default class PersonalizedFeedTracker extends Service {
     }
   }
 
-  observe(element, topic) {
+  #schedule(state) {
+    clearTimeout(state.timer);
+    if (state.visible && document.visibilityState === "visible") {
+      state.timer = setTimeout(() => {
+        if (document.visibilityState === "visible") {
+          this.record(state.topicId, state.snapshot, "exposed");
+        }
+      }, 1000);
+    }
+  }
+
+  // Share one observer and one document listener across every loaded page.
+  // A replacement snapshot must earn its own full second of visibility.
+  observe(element, topicId, snapshot) {
     const row = element.closest(".topic-list-item") || element;
-    let timer;
-    let visible = false;
-    const cancel = () => {
-      clearTimeout(timer);
-      timer = null;
-    };
-    const schedule = () => {
-      cancel();
-      if (visible && document.visibilityState === "visible") {
-        timer = setTimeout(() => {
-          this.record(topic.id, topic.personalized_snapshot, "exposed");
-        }, 1000);
-      }
-    };
-    const visibilityChanged = () => {
-      schedule();
-      if (document.visibilityState === "hidden") {
-        this.flush(true);
-      }
-    };
-    const observer = new IntersectionObserver(
-      ([entry]) => {
-        visible = entry.isIntersecting && entry.intersectionRatio >= 0.5;
-        schedule();
-      },
-      { threshold: [0, 0.5] }
-    );
-    observer.observe(row);
-    document.addEventListener("visibilitychange", visibilityChanged);
+    const state = { topicId, snapshot, visible: false, timer: null };
+    if (!this.#observer) {
+      this.#observer = new IntersectionObserver(this.#intersections, {
+        threshold: [0, 0.5],
+      });
+      document.addEventListener("visibilitychange", this.#visibilityChanged);
+    }
+    const previous = this.#rows.get(row);
+    if (previous) {
+      clearTimeout(previous.timer);
+      this.#observer.unobserve(row);
+    }
+    this.#rows.set(row, state);
+    this.#observer.observe(row);
+
     return () => {
-      cancel();
-      observer.disconnect();
-      document.removeEventListener("visibilitychange", visibilityChanged);
-      this.flush();
+      if (this.#rows.get(row) !== state) {
+        return;
+      }
+      clearTimeout(state.timer);
+      this.#observer.unobserve(row);
+      this.#rows.delete(row);
+      if (!this.#rows.size) {
+        this.#disconnect();
+        this.flush();
+      }
     };
+  }
+
+  #disconnect() {
+    this.#observer?.disconnect();
+    this.#observer = null;
+    document.removeEventListener("visibilitychange", this.#visibilityChanged);
   }
 
   async feedback(topicId, mode, refresh = true) {
@@ -109,7 +156,7 @@ export default class PersonalizedFeedTracker extends Service {
     });
     if (mode === "dismiss") {
       this.lastDismissed = topicId;
-    } else if (mode === "undo") {
+    } else if (mode === "undo" && this.lastDismissed === topicId) {
       this.lastDismissed = null;
     }
     if (refresh) {

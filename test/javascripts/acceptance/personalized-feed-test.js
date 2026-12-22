@@ -1,26 +1,31 @@
 import {
   click,
   currentURL,
+  fillIn,
   settled,
+  triggerEvent,
   triggerKeyEvent,
   visit,
 } from "@ember/test-helpers";
 import { test } from "qunit";
 import sinon from "sinon";
 import { cloneJSON } from "discourse/lib/object";
+import { applyBehaviorTransformer } from "discourse/lib/transformer";
+import DiscourseURL from "discourse/lib/url";
 import DiscoveryFixtures from "discourse/tests/fixtures/discovery-fixtures";
 import { acceptance } from "discourse/tests/helpers/qunit-helpers";
 
 let feedback;
 let issuedTopic;
-let embeddingsAvailable;
 let statusRequests;
 let events;
 let reasonKind;
 let failPreferences;
 let failFeedback;
+let choices;
+let seedTitle;
+let inlineStatus;
 let showNewBadge;
-let recommendationMethod;
 let preparationStatus;
 let preparationStatuses;
 let emptyFeed;
@@ -28,22 +33,21 @@ let revealReadyTopics;
 let feedRequests;
 let prepareRequests;
 let failPrepare;
-let canChooseMethod;
 
 function setupFeed(needs) {
   needs.user({ can_use_personalized_feed: true });
   needs.settings({ personalized_feed_enabled: true });
   needs.hooks.beforeEach(() => {
-    canChooseMethod = false;
     feedback = null;
-    embeddingsAvailable = true;
     statusRequests = 0;
     events = [];
     reasonKind = "semantic";
+    seedTitle = "A discussion I read";
+    choices = [];
+    inlineStatus = true;
     failPreferences = false;
     failFeedback = false;
     showNewBadge = false;
-    recommendationMethod = "semantic";
     preparationStatus = "ready";
     preparationStatuses = [];
     emptyFeed = false;
@@ -62,7 +66,9 @@ function setupFeed(needs) {
         fixture.topic_list.topics[0].unseen = true;
       }
       for (const topic of fixture.topic_list.topics) {
-        topic.personalized_reasons = [{ kind: reasonKind }];
+        topic.personalized_reasons = [
+          { kind: reasonKind, seed_title: seedTitle },
+        ];
         topic.personalized_snapshot = "a".repeat(32);
       }
       if (feedback?.mode === "dismiss") {
@@ -72,6 +78,12 @@ function setupFeed(needs) {
       }
       if (emptyFeed) {
         fixture.topic_list.topics = [];
+      }
+      if (inlineStatus) {
+        preparationStatus = preparationStatuses.shift() || preparationStatus;
+        fixture.topic_list.personalized_feed_status = {
+          preparation_status: preparationStatus,
+        };
       }
       fixture.topic_list.more_topics_url = null;
       return helper.response(fixture);
@@ -88,14 +100,24 @@ function setupFeed(needs) {
         topicId: request.params.topicId,
         mode: new URLSearchParams(request.requestBody).get("mode"),
       };
-      return helper.response({ success: "OK" });
-    });
-    server.put("/personalized-feed/preferences.json", (request) => {
-      recommendationMethod = new URLSearchParams(request.requestBody).get(
-        "method"
+      const choice = choices.find(
+        (item) => item.id === Number(feedback.topicId)
       );
-      reasonKind = recommendationMethod;
-      return helper.response({ recommendation_method: recommendationMethod });
+      if (feedback.mode === "exclude_seed") {
+        choices.unshift({ id: issuedTopic, title: seedTitle, excluded: true });
+      } else if (choice) {
+        if (feedback.mode === "automatic") {
+          choice.affinity = 0;
+        } else if (feedback.mode === "undo") {
+          choice.dismissed = false;
+        } else if (feedback.mode === "restore_seed") {
+          choice.excluded = false;
+        }
+        choices = choices.filter(
+          (item) => item.excluded || item.dismissed || item.affinity
+        );
+      }
+      return helper.response({ success: "OK" });
     });
     server.get("/personalized-feed/status.json", () => {
       statusRequests++;
@@ -107,27 +129,35 @@ function setupFeed(needs) {
         emptyFeed = false;
       }
       return helper.response({
-        can_choose_method: canChooseMethod,
-        recommendation_method: recommendationMethod,
         preparation_status: preparationStatus,
       });
     });
-    server.get("/personalized-feed/preferences.json", () => {
+    server.get("/personalized-feed/interests.json", (request) => {
+      if (request.queryParams.q === "offline") {
+        return helper.response(503, { errors: ["Search unavailable"] });
+      }
+      return helper.response({
+        topics:
+          request.queryParams.q === "guitar"
+            ? [{ id: 7921, title: "First guitar" }]
+            : [],
+      });
+    });
+    server.get("/personalized-feed/preferences.json", (request) => {
       if (failPreferences) {
         return helper.response(500, { errors: ["Status unavailable"] });
       }
+      const offset = Number(request.queryParams.offset) || 0;
       return helper.response({
-        can_choose_method: canChooseMethod,
-        recommendation_method: recommendationMethod,
-        preparation_status: preparationStatus,
-        embeddings_available: embeddingsAvailable,
-        seeds: [
-          {
-            id: issuedTopic,
-            title: "A discussion I read",
-            excluded: feedback?.mode === "exclude_seed",
-          },
-        ],
+        seeds:
+          feedback?.mode === "exclude_seed"
+            ? []
+            : feedback?.topicId === "7921" && feedback.mode === "more"
+              ? [{ id: 7921, title: "First guitar" }]
+              : [{ id: issuedTopic, title: seedTitle }],
+        choices: choices.slice(offset, offset + 1),
+        per_page: 1,
+        more_choices: choices.length > offset + 1,
       });
     });
     server.post("/personalized-feed/prepare.json", () => {
@@ -141,6 +171,42 @@ function setupFeed(needs) {
 
 acceptance("Personalized feed", function (needs) {
   setupFeed(needs);
+
+  test("counts a middle click on activity once, ignoring a context menu", async function (assert) {
+    await visit("/personalized");
+    const activity = ".topic-list-item a.post-activity";
+    await triggerEvent(activity, "auxclick", { button: 2 });
+    assert.false(events.some((event) => event.kind === "opened"));
+    await triggerEvent(activity, "auxclick", { button: 1 });
+    await triggerEvent(activity, "auxclick", { button: 1 });
+    assert.deepEqual(
+      events.filter((event) => event.kind === "opened"),
+      [{ kind: "opened", topic_id: issuedTopic, snapshot: "a".repeat(32) }]
+    );
+  });
+
+  test("counts opening the focused row in a new tab from the keyboard", async function (assert) {
+    await visit("/personalized");
+    const open = sinon.stub(window, "open");
+    await triggerKeyEvent(".topic-list-item", "keydown", "Enter", {
+      metaKey: true,
+    });
+    assert.true(open.calledOnce);
+    assert.strictEqual(
+      events.find((event) => event.kind === "opened")?.topic_id,
+      issuedTopic
+    );
+  });
+
+  test("does not count a bulk selection as an open", async function (assert) {
+    await visit("/personalized");
+    const controller = this.container.lookup("controller:personalized");
+    controller.bulkSelectHelper.bulkSelectEnabled = true;
+    await settled();
+    await click(".topic-list-item a.raw-topic-link");
+    assert.strictEqual(currentURL(), "/personalized");
+    assert.false(events.some((event) => event.kind === "opened"));
+  });
 
   test("does not inherit incoming topics from Latest", async function (assert) {
     await visit("/latest");
@@ -169,30 +235,36 @@ acceptance("Personalized feed", function (needs) {
     assert.dom(".show-more").exists();
   });
 
-  test("testers switch methods at the top of the feed", async function (assert) {
-    canChooseMethod = true;
+  test("keeps the list intact when a page expires and offers a fresh ranking", async function (assert) {
     await visit("/personalized");
+    const { model } = this.container.lookup("controller:personalized");
+    await applyBehaviorTransformer(
+      "discovery-topic-list-load-more",
+      () => Promise.reject({ status: 404 }),
+      { model }
+    );
+    await settled();
     assert
-      .dom(".personalized-feed-method")
-      .hasClass("d-segmented-control")
-      .hasClass("d-segmented-control--small");
-    assert.dom('.personalized-feed-method input[value="semantic"]').isChecked();
-    await click('.personalized-feed-method input[value="collaborative"]');
-    assert
-      .dom('.personalized-feed-method input[value="collaborative"]')
-      .isChecked();
-    assert.dom(".topic-list").exists();
-    assert.dom(".personalized-feed-tune").doesNotExist();
-    await click('.personalized-feed-method input[value="semantic"]');
+      .dom(".personalized-feed-page-error")
+      .includesText("list has expired");
+    assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
+    assert.strictEqual(feedRequests, 1);
+    assert.false(model.loadingMore);
+    assert.false(model.canLoadMore);
+
+    await click(".personalized-feed-page-error button");
+    assert.strictEqual(feedRequests, 2);
+    assert.dom(".personalized-feed-page-error").doesNotExist();
+  });
+
+  test("shows tuning controls without refreshing an unchanged list", async function (assert) {
+    await visit("/personalized");
     assert.dom(".personalized-feed-tune").hasText("Tune");
-    assert
-      .dom(".personalized-feed-navigation .personalized-feed-controls")
-      .exists();
-    assert.dom(".personalized-feed-method__description").doesNotExist();
-    await click(".personalized-feed-method-help__button");
-    assert
-      .dom(".fk-d-tooltip__content")
-      .includesText("Like-based finds topics");
+    assert.dom(".personalized-feed-method").doesNotExist();
+    await click(".personalized-feed-tune");
+    await click(".personalized-feed-preferences__done");
+    assert.strictEqual(feedRequests, 1);
+    assert.strictEqual(statusRequests, 0);
   });
 
   test("keeps reasons and feedback outside the topic heading", async function (assert) {
@@ -221,9 +293,7 @@ acceptance("Personalized feed", function (needs) {
     assert.dom(".personalized-feed-menu").includesText("Why this topic?");
     assert
       .dom(".personalized-feed-menu")
-      .includesText(
-        "related to discussions you have read, liked, or replied to"
-      );
+      .includesText("similar ground to “A discussion I read”");
     assert.dom(".personalized-feed-more").hasText("More like this");
     assert.dom(".personalized-feed-less").hasText("Less like this");
     assert.dom(".personalized-feed-more .d-icon-thumbs-up").exists();
@@ -264,7 +334,7 @@ acceptance("Personalized feed", function (needs) {
       .includesText("recently active discussions");
     assert
       .dom(".personalized-feed-menu__reason")
-      .includesText("not necessarily because of your activity");
+      .includesText("discover something new");
   });
 
   test("explains a popular feed to a reader without history", async function (assert) {
@@ -280,13 +350,11 @@ acceptance("Personalized feed", function (needs) {
     assert
       .dom(".personalized-feed-fallback")
       .includesText(
-        "Read, like, or reply to a few",
+        "Pick a topic you like",
         "the notice says how the feed becomes personal"
       );
-    assert
-      .dom(".personalized-feed-fallback button")
-      .doesNotExist("there is nothing to retry or show");
-    assert.strictEqual(statusRequests, 1, "a settled status is not polled");
+    assert.dom(".personalized-feed-fallback__start").hasText("Choose a topic");
+    assert.strictEqual(statusRequests, 0, "a settled status is not polled");
     await click(".personalized-feed-options");
     assert
       .dom(".personalized-feed-menu__reason")
@@ -365,24 +433,35 @@ acceptance("Personalized feed", function (needs) {
   });
 
   test("explains shared likes without requiring embeddings", async function (assert) {
-    reasonKind = recommendationMethod = "collaborative";
-    embeddingsAvailable = false;
+    reasonKind = "collaborative";
     await visit("/personalized");
     assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
     assert.dom(".personalized-feed-preparation").doesNotExist();
     await click(".personalized-feed-options");
     assert
       .dom(".personalized-feed-menu__reason")
-      .includesText("likes shared across discussions that interest you");
-    assert.strictEqual(statusRequests, 1);
+      .includesText(
+        "People who liked posts in “A discussion I read” also liked posts here"
+      );
+    assert.strictEqual(statusRequests, 0);
     await triggerKeyEvent(document.activeElement, "keydown", "Escape");
-    assert.dom(".personalized-feed-tune").doesNotExist();
-    assert.dom(".personalized-feed-preferences").doesNotExist();
+    assert.dom(".personalized-feed-tune").exists();
+  });
+
+  ["tag", "category"].forEach((kind) => {
+    test(`explains a ${kind} match and escapes the source discussion title`, async function (assert) {
+      reasonKind = kind;
+      seedTitle = "<em>About that recording</em>";
+      await visit("/personalized");
+      await click(".personalized-feed-options");
+      assert.dom(".personalized-feed-menu__reason").includesText(seedTitle);
+      assert.dom(".personalized-feed-menu__reason").includesText(kind);
+      assert.dom(".personalized-feed-menu__reason em").doesNotExist();
+    });
   });
 
   test("shows unavailable recommendations without a generic topic list", async function (assert) {
     preparationStatus = "unavailable";
-    embeddingsAvailable = false;
     emptyFeed = true;
     await visit("/personalized");
     assert.dom(".topic-list").doesNotExist();
@@ -392,12 +471,18 @@ acceptance("Personalized feed", function (needs) {
     assert
       .dom(".personalized-feed-preparation a")
       .hasAttribute("href", "/latest");
-    assert.strictEqual(statusRequests, 1);
+    assert.strictEqual(statusRequests, 0);
   });
 
   test("keeps an existing feed usable when status cannot be loaded", async function (assert) {
+    inlineStatus = false;
     failPreferences = true;
     await visit("/personalized");
+    assert.strictEqual(
+      statusRequests,
+      1,
+      "legacy responses use the separate status endpoint"
+    );
     assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
     assert.dom(".personalized-feed-preparation").doesNotExist();
   });
@@ -413,15 +498,49 @@ acceptance("Personalized feed", function (needs) {
       2,
       "only the initial empty list is replaced"
     );
-    assert.strictEqual(statusRequests, 4);
+    assert.strictEqual(statusRequests, 2);
   });
 
   test("does not poll or refresh a populated feed while preparation runs", async function (assert) {
     preparationStatus = "pending";
     await visit("/personalized");
     assert.dom(".topic-list .topic-list-item").exists({ count: 2 });
-    assert.strictEqual(statusRequests, 1);
+    assert.strictEqual(statusRequests, 0);
     assert.strictEqual(feedRequests, 1);
+  });
+
+  test("lets the reader start from a public topic without opening it", async function (assert) {
+    emptyFeed = true;
+    preparationStatus = "no_history";
+    await visit("/personalized");
+    await click(".personalized-feed-preparation .empty-state__cta .btn");
+    const field = ".personalized-feed-interests input";
+    const search = ".personalized-feed-interests__submit";
+    await fillIn(field, "offline");
+    await click(search);
+    assert
+      .dom(".personalized-feed-interests__message")
+      .includesText("try again");
+    await fillIn(field, "another");
+    await click(search);
+    assert
+      .dom(".personalized-feed-interests__message")
+      .includesText("No new interests");
+    await fillIn(field, "guitar");
+    await click(search);
+    assert
+      .dom(".personalized-feed-interests__match")
+      .includesText("First guitar");
+    assert.strictEqual(feedback, null);
+
+    await click(".personalized-feed-interests__add");
+    assert.deepEqual(feedback, { topicId: "7921", mode: "more" });
+    assert.dom(field).hasValue("");
+    assert.dom(".personalized-feed-interests__match").doesNotExist();
+    assert
+      .dom(".personalized-feed-preferences__seed")
+      .includesText("First guitar");
+    assert.false(events.some((event) => event.kind === "opened"));
   });
 
   test("can prepare again after changing interests on the same visit", async function (assert) {
@@ -449,7 +568,7 @@ acceptance("Personalized feed", function (needs) {
     assert
       .dom(".personalized-feed-preparation")
       .hasAttribute("aria-busy", "false");
-    assert.strictEqual(statusRequests, 16, "polling has a finite budget");
+    assert.strictEqual(statusRequests, 15, "polling has a finite budget");
     assert.strictEqual(feedRequests, 1);
     emptyFeed = false;
     preparationStatus = "ready";
@@ -482,11 +601,11 @@ acceptance("Personalized feed", function (needs) {
         .dom(".personalized-feed-preparation")
         .includesText(
           status === "no_history"
-            ? "Read, like, or reply to a few discussions"
+            ? "Choose one discussion you like"
             : "No recommendations right now"
         );
       assert.dom(".personalized-feed-preparation__retry").doesNotExist();
-      assert.strictEqual(statusRequests, 1);
+      assert.strictEqual(statusRequests, 0);
     });
   });
 
@@ -598,6 +717,45 @@ acceptance("Personalized feed", function (needs) {
       .dom(".personalized-feed-preferences__seed-action")
       .hasText("Restore");
   });
+  test("recovers from a failed preferences request", async function (assert) {
+    failPreferences = true;
+    await visit("/personalized");
+    await click(".personalized-feed-tune");
+    assert.dom(".personalized-feed-preferences [role='alert']").exists();
+    failPreferences = false;
+    await click(".personalized-feed-preferences__retry");
+    assert
+      .dom(".personalized-feed-preferences__seed")
+      .hasText("A discussion I read Exclude");
+  });
+
+  test("reviews older choices and can undo each action independently", async function (assert) {
+    choices = [
+      { id: 123, title: "Hidden and disliked", affinity: -1, dismissed: true },
+      { id: 456, title: "A favorite", affinity: 1 },
+    ];
+    await visit("/personalized");
+    await click(".personalized-feed-tune");
+    await click('.personalized-feed-preferences__views input[value="choices"]');
+    const list = ".personalized-feed-preferences__choices";
+    assert.dom(list).includesText("Less like this");
+    assert.dom(list).includesText("Hidden from your feed");
+    assert.dom(list).doesNotIncludeText("A favorite");
+    await click(".personalized-feed-preferences__older");
+    assert.dom(list).includesText("A favorite");
+    assert.dom(list).includesText("More like this");
+    await click(".personalized-feed-preferences__newer");
+    await click(`${list} [data-mode="automatic"]`);
+    assert.deepEqual(feedback, { topicId: "123", mode: "automatic" });
+    assert.dom(list).doesNotIncludeText("Less like this");
+    assert.dom(list).includesText("Hidden from your feed");
+    await click(`${list} [data-mode="undo"]`);
+    assert.deepEqual(feedback, { topicId: "123", mode: "undo" });
+    assert.dom(list).includesText("A favorite");
+    await click(".personalized-feed-preferences__done");
+    assert.strictEqual(feedRequests, 2, "refreshes only once after editing");
+  });
+
   test("does not keep feed tracking or controls on Latest", async function (assert) {
     await visit("/personalized");
     assert.dom(".personalized-feed-reasons").exists();
@@ -610,22 +768,32 @@ acceptance("Personalized feed - mobile menu", function (needs) {
   needs.mobileView();
   setupFeed(needs);
 
-  test("testers can switch methods and open the explanation on mobile", async function (assert) {
-    canChooseMethod = true;
+  test("credits a mobile tap on the row itself", async function (assert) {
     await visit("/personalized");
+    const route = sinon.stub(DiscourseURL, "routeTo");
+    await click(".topic-list-item .topic-item-stats");
+    assert.true(route.calledOnce);
+    assert.strictEqual(
+      events.find((event) => event.kind === "opened")?.topic_id,
+      issuedTopic
+    );
+  });
+
+  test("tunes a feed on mobile", async function (assert) {
+    await visit("/personalized");
+    await click(".personalized-feed-tune");
+    await click(".personalized-feed-preferences__seed-action");
+    await click('.personalized-feed-preferences__views input[value="choices"]');
     assert
-      .dom(".personalized-feed-method")
-      .hasClass("d-segmented-control")
-      .hasClass("d-segmented-control--small");
-    await click('.personalized-feed-method input[value="collaborative"]');
+      .dom(".personalized-feed-preferences__choices")
+      .includesText("Excluded from personalization");
+    await click(
+      '.personalized-feed-preferences__reset[data-mode="restore_seed"]'
+    );
+    assert.strictEqual(feedback.mode, "restore_seed");
     assert
-      .dom('.personalized-feed-method input[value="collaborative"]')
-      .isChecked();
-    await click(".personalized-feed-method-help__button");
-    assert
-      .dom(".fk-d-tooltip__content")
-      .includesText("Like-based finds topics");
-    assert.dom(".personalized-feed-tune").doesNotExist();
+      .dom(".personalized-feed-preferences__choices")
+      .includesText("Your feedback will appear here");
   });
 
   test("keeps the topic title and new badge together and opens a mobile options modal", async function (assert) {

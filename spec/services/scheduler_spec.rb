@@ -24,6 +24,12 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
         Discourse.redis.exists?(PersonalizedFeed::State.transient_key(user.id, "exposures")),
       ).to eq(false)
 
+      expect(PersonalizedFeed::Feed::Metrics.summary).to include(
+        eligible_users: 1,
+        users: 0,
+        visits: 0,
+      )
+      expect(Discourse.redis.ttl(PersonalizedFeed::Feed::Metrics.eligible_key)).to be_positive
       10.times { described_class.dispatch }
 
       expect(Jobs::PersonalizedFeedPrepare.jobs.size).to eq(1)
@@ -55,6 +61,7 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
 
       expect(Jobs::PersonalizedFeedPrepare.jobs).to be_empty
       expect(PersonalizedFeed::UserState.find_by(user:)).to be_nil
+      expect(PersonalizedFeed::Feed::Metrics.summary[:eligible_users]).to eq(0)
     end
 
     it "lets an explicit retry replace a failure while coalescing active requests" do
@@ -96,14 +103,14 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
       expect(PersonalizedFeed::UserState.find_by(user:)&.inventory).to be_present
     end
 
-    it "retries a first preparation invalidated before execution and keeps the successful preparation floor" do
+    it "replaces a first preparation invalidated before execution without an explicit retry" do
       PersonalizedFeed::State.enable_processing(user)
       described_class.request(user)
       obsolete = Jobs::PersonalizedFeedPrepare.jobs.first["args"].first.symbolize_keys
       PersonalizedFeed::State.invalidate(user.id, retain_inventory: true)
       Jobs::PersonalizedFeedPrepare.new.execute(obsolete)
       described_class.request(user)
-      expect(Jobs::PersonalizedFeedPrepare.jobs.size).to eq(1)
+      expect(Jobs::PersonalizedFeedPrepare.jobs.size).to eq(2)
       expect(PersonalizedFeed::UserState.find_by(user:)&.inventory).to be_nil
 
       described_class.request(user, explicit_retry: true)
@@ -118,15 +125,12 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
       expect(Jobs::PersonalizedFeedPrepare.jobs.size).to eq(2)
     end
 
-    it "skips unavailable recommendation providers" do
+    it "still prepares recommendations on sites without embeddings" do
       PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("unavailable")
       described_class.request(user, warm: true)
       described_class.dispatch
-      expect(PersonalizedFeed::State.processing_enabled?(user.id)).to eq(false)
-
-      PersonalizedFeed::State.enable_processing(user)
-      described_class.request(user)
-      expect(Jobs::PersonalizedFeedPrepare.jobs).to be_empty
+      expect(PersonalizedFeed::State.processing_enabled?(user.id)).to eq(true)
+      expect(Jobs::PersonalizedFeedPrepare.jobs.size).to eq(1)
     end
   end
 
@@ -183,7 +187,7 @@ RSpec.describe PersonalizedFeed::Feed::Scheduler do
     end
 
     it "skips readers with a current inventory and respects the activity cooldown" do
-      store_inventory(user.id, candidates: [], model: "test-model")
+      store_inventory(user.id, candidates: [])
       described_class.request(user, warm: true)
       described_class.dispatch
       expect(Jobs::PersonalizedFeedPrepare.jobs).to be_empty

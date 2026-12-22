@@ -18,6 +18,9 @@ module PersonalizedFeed
       RETRY_GRACE = 30.seconds
 
       OFFER = DiscourseRedis::EvalHelper.new <<~LUA
+        -- Count eligible activity even if the warm queue is full. Redis
+        -- retains a cardinality estimate, never a list of the audience.
+        if redis.call('pfadd', KEYS[3], ARGV[1]) == 1 then redis.call('expire', KEYS[3], ARGV[6]) end
         local now = tonumber(ARGV[2])
         local cutoff = now - tonumber(ARGV[3])
         redis.call('zremrangebyscore', KEYS[1], '-inf', cutoff)
@@ -40,6 +43,7 @@ module PersonalizedFeed
         return users[1]
       LUA
       REQUEST = DiscourseRedis::EvalHelper.new <<~LUA
+        if redis.call('hget', KEYS[1], 'revision') ~= ARGV[9] then return 0 end
         if redis.call('hget', KEYS[1], 'enabled') ~= '1' then return 0 end
         local now = tonumber(ARGV[1])
         if tonumber(redis.call('hget', KEYS[1], 'processing_enabled_until') or redis.call('hget', KEYS[1], 'active_until') or '0') <= now then return 0 end
@@ -64,26 +68,61 @@ module PersonalizedFeed
         redis.call('hset', KEYS[1], 'queued_until', ARGV[3])
         return 1
       LUA
+      FINISH = DiscourseRedis::EvalHelper.new <<~LUA
+        if redis.call('hget', KEYS[1], 'revision') == ARGV[1] and
+           redis.call('hget', KEYS[1], 'queue_token') == ARGV[2] then
+          redis.call('hdel', KEYS[1], 'queued_until', 'queue_token')
+        end
+      LUA
       FAILED = DiscourseRedis::EvalHelper.new <<~LUA
         if redis.call('hget', KEYS[1], 'revision') ~= ARGV[1] then return 0 end
         if redis.call('hget', KEYS[1], 'queue_token') ~= ARGV[2] then return 0 end
+        if redis.call('hexists', KEYS[1], 'preparation_error') == 1 then return 0 end
         redis.call('hset', KEYS[1], 'preparation_error', ARGV[3])
-        redis.call('hdel', KEYS[1], 'queued_until')
+        redis.call('hdel', KEYS[1], 'queued_until', 'queue_token')
         return 1
       LUA
+
+      def self.forget(user_id)
+        Discourse.redis.zrem(WARM_PENDING, user_id)
+        Discourse.redis.zrem(WARM_RECENT, user_id)
+      end
 
       def self.request(user, warm: false, explicit_retry: false)
         return unless eligible?(user)
         if warm
           State.execute(
             OFFER,
-            [WARM_PENDING, WARM_RECENT],
-            [user.id, Time.current.to_i, WARM_TTL.to_i, WARM_LIMIT, WARM_RECENT_LIMIT],
+            [WARM_PENDING, WARM_RECENT, Metrics.eligible_key],
+            [
+              user.id,
+              Time.current.to_i,
+              WARM_TTL.to_i,
+              WARM_LIMIT,
+              WARM_RECENT_LIMIT,
+              Metrics::TTL.to_i,
+            ],
           ) == 1
         else
           Discourse.redis.zrem(WARM_PENDING, user.id)
           enqueue(user, explicit_retry:)
         end
+      end
+
+      # A reader can change several choices before another preparation is due.
+      # Recheck the latest revision once at the floor, even if the reader stays
+      # on a populated list and doesn't make another request.
+      def self.after_feedback(user)
+        return unless eligible?(user) && State.processing_enabled?(user.id)
+        prepared_at =
+          UserState.where(user_id: user.id, model: Retrieval.model_key).pick(:prepared_at)
+        return request(user) if !prepared_at || prepared_at <= Prepare::INTERVAL.ago
+
+        delay =
+          (prepared_at + Prepare::INTERVAL - Time.current).ceil.clamp(1, Prepare::INTERVAL.to_i)
+        key = State.transient_key(user.id, "feedback_refresh")
+        return unless Discourse.redis.set(key, "1", nx: true, ex: delay)
+        Jobs.enqueue_in(delay, :personalized_feed_after_feedback, user_id: user.id)
       end
 
       def self.dispatch
@@ -97,8 +136,7 @@ module PersonalizedFeed
             break unless user_id
             user = User.find_by(id: user_id)
             next unless eligible?(user)
-            next if Source.key(user) == "unavailable"
-            next unless Prepare.refresh_needed?(user.id, Prepare.inventory(user))
+            next unless Prepare.refresh_needed?(Prepare.inventory(user))
             State.enable_processing(user)
             queued = enqueue(user, warm: true, warm_token: token)
             break if queued
@@ -109,8 +147,9 @@ module PersonalizedFeed
       end
 
       def self.current?(args)
-        State.version(args[:user_id]) == args[:revision] &&
-          Discourse.redis.hget(State.key(args[:user_id]), "queue_token") == args[:queue_token]
+        revision, token =
+          Discourse.redis.hmget(State.key(args[:user_id]), "revision", "queue_token")
+        token.present? && revision == args[:revision] && token == args[:queue_token]
       end
 
       def self.retry(args)
@@ -135,26 +174,32 @@ module PersonalizedFeed
         true
       end
 
-      # Releases the queue after a job that could not reach preparation, so an
-      # early return cannot strand `queued_until` until the queue TTL expires.
+      # Only the job owning this request can release it. A finished token
+      # cannot be replayed or clear a newer demand job after a promotion.
       def self.finish(args)
         State.execute(
-          Prepare::FINISH_QUEUE,
+          FINISH,
           [State.key(args[:user_id])],
           [args[:revision], args[:queue_token].to_s],
         )
       end
 
       def self.failed(args)
-        State.execute(
-          FAILED,
-          [State.key(args[:user_id])],
-          [
-            args[:revision],
-            args[:queue_token],
-            { revision: args[:revision], method: args[:model], at: Time.current.to_i }.to_json,
-          ],
-        )
+        result =
+          State.execute(
+            FAILED,
+            [State.key(args[:user_id])],
+            [
+              args[:revision],
+              args[:queue_token],
+              { revision: args[:revision], model: args[:model], at: Time.current.to_i }.to_json,
+            ],
+          )
+        return unless result == 1
+
+        Snapshot.resolve(args[:user_id], args[:revision], args[:model], "failed")
+        Metrics.record(args[:user_id], failed_preparations: 1)
+        true
       end
 
       def self.release_warm(token)
@@ -167,11 +212,13 @@ module PersonalizedFeed
       private_class_method :eligible?
 
       def self.enqueue(user, warm: false, warm_token: nil, explicit_retry: false)
-        saved = UserState.find_by(user_id: user.id)
-        model = Source.key(user)
-        return if model == "unavailable"
-        inventory = Prepare.inventory(user, model:)
-        return if inventory && inventory[:prepared_at] > Prepare::INTERVAL.ago.to_i
+        revision = State.version(user.id)
+        return unless revision
+        saved = UserState.select(:generation, :prepared_at, :model).find_by(user_id: user.id)
+        model = Retrieval.model_key
+        if saved&.model == model && saved.prepared_at && saved.prepared_at > Prepare::INTERVAL.ago
+          return
+        end
         token = SecureRandom.hex(16)
         unless State.execute(
                  REQUEST,
@@ -185,6 +232,7 @@ module PersonalizedFeed
                    warm ? "warm" : "demand",
                    explicit_retry ? "1" : "0",
                    RETRY_GRACE.to_i,
+                   revision,
                  ],
                ) == 1
           return
@@ -192,12 +240,13 @@ module PersonalizedFeed
         Jobs.enqueue(
           :personalized_feed_prepare,
           user_id: user.id,
-          revision: State.version(user.id),
+          revision:,
           generation: saved&.generation,
           model:,
           warm:,
           warm_token:,
           queue_token: token,
+          enqueued_at: Time.current.to_f,
           retry_attempt: 0,
           queue: warm ? "low" : "default",
         )

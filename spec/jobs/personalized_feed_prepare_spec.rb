@@ -12,6 +12,19 @@ RSpec.describe Jobs::PersonalizedFeedPrepare do
   end
 
   describe "#execute" do
+    it "exposes the terminal status when the notification reaches a waiting reader" do
+      PersonalizedFeed::Feed::Scheduler.request(user)
+      observed = nil
+      PersonalizedFeed::State
+        .expects(:notify)
+        .with do |reader|
+          observed = PersonalizedFeed::Feed::Status.call(reader)[:preparation_status]
+          true
+        end
+      described_class.new.execute(described_class.jobs.first["args"].first.symbolize_keys)
+      expect(observed).to eq("no_history")
+    end
+
     it "retries contention with bounded delays then prepares when capacity is available" do
       2.times { |slot| Discourse.redis.set("pf:v5:prepare-slot:#{slot}", "occupied", ex: 120) }
       PersonalizedFeed::Feed::Scheduler.request(user)
@@ -45,7 +58,7 @@ RSpec.describe Jobs::PersonalizedFeedPrepare do
       expect(described_class.jobs.size).to eq(4)
       expect(PersonalizedFeed::State.read(user.id, "preparation_error")).to include(
         revision: PersonalizedFeed::State.version(user.id),
-        method: "test-model",
+        model: PersonalizedFeed::Feed::Retrieval.model_key,
       )
     end
 
@@ -77,10 +90,10 @@ RSpec.describe Jobs::PersonalizedFeedPrepare do
       expect(PersonalizedFeed::State.read(user.id, "preparation_error")).to be_nil
     end
 
-    it "discards queued work from a previous recommendation method" do
+    it "discards queued work from a previous embedding model" do
       PersonalizedFeed::Feed::Scheduler.request(user)
       args = described_class.jobs.first["args"].first.symbolize_keys
-      SiteSetting.personalized_feed_default_method = "collaborative"
+      PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("replacement")
 
       described_class.new.execute(args)
       expect(PersonalizedFeed::UserState.find_by(user:)&.inventory).to be_nil
@@ -89,7 +102,7 @@ RSpec.describe Jobs::PersonalizedFeedPrepare do
       PersonalizedFeed::Feed::Scheduler.request(user)
       expect(described_class.jobs.size).to eq(2)
       expect(described_class.jobs.last["args"].first["model"]).to eq(
-        PersonalizedFeed::Collaborative::Neighbors.model_key,
+        PersonalizedFeed::Feed::Retrieval.model_key,
       )
     end
   end

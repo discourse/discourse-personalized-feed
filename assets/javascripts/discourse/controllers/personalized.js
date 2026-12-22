@@ -6,8 +6,9 @@ import { service } from "@ember/service";
 import { ajax } from "discourse/lib/ajax";
 import { popupAjaxError } from "discourse/lib/ajax-error";
 import BulkSelectHelper from "discourse/lib/bulk-select-helper";
+import { wantsNewWindow } from "discourse/lib/intercept-click";
 import discourseLater from "discourse/lib/later";
-import { i18n } from "discourse-i18n";
+import { TOPIC_URL_REGEXP } from "discourse/lib/url";
 import PersonalizedFeedPreferencesModal from "../components/personalized-feed-preferences-modal";
 
 const FILL_KINDS = ["followed", "popular"];
@@ -24,11 +25,11 @@ const FALLBACK_STATUSES = [
 export default class PersonalizedController extends Controller {
   @service currentUser;
   @service modal;
+  @service site;
   @service messageBus;
   @service router;
   @service personalizedFeedTracker;
 
-  @tracked switchingMethod = false;
   @tracked preparationDelayed = false;
   @tracked preparationFailed = false;
   @tracked recommendationsReady = false;
@@ -51,29 +52,6 @@ export default class PersonalizedController extends Controller {
     return this.currentUser?.canManageTopic;
   }
 
-  get canChooseMethod() {
-    return this.model?.personalizedFeedPreferences?.can_choose_method;
-  }
-
-  get recommendationMethods() {
-    return ["collaborative", "semantic"].map((method) => ({
-      value: method,
-      label: i18n(`personalized_feed.method.${method}`),
-      disabled: this.switchingMethod,
-    }));
-  }
-
-  get recommendationMethod() {
-    return this.model?.personalizedFeedPreferences?.recommendation_method;
-  }
-
-  get canTuneFeed() {
-    return (
-      this.model?.personalizedFeedPreferences?.recommendation_method ===
-      "semantic"
-    );
-  }
-
   get hasTopics() {
     return this.model?.topics?.length > 0;
   }
@@ -88,7 +66,7 @@ export default class PersonalizedController extends Controller {
   }
 
   get fallbackNotice() {
-    if (!this.isFallbackFeed || !this.model.personalizedFeedPreferences) {
+    if (!this.isFallbackFeed || !this.model.personalizedFeedStatus) {
       return null;
     }
     const status = this.recommendationsReady ? "ready" : this.preparationStatus;
@@ -98,14 +76,14 @@ export default class PersonalizedController extends Controller {
   }
 
   get preparationStatus() {
-    const preferences = this.model?.personalizedFeedPreferences;
-    if (this.preparationFailed || !preferences) {
+    const feedStatus = this.model?.personalizedFeedStatus;
+    if (this.preparationFailed || !feedStatus) {
       return "failed";
     }
     if (this.preparationDelayed) {
       return "delayed";
     }
-    const status = preferences.preparation_status;
+    const status = feedStatus.preparation_status;
     return status === "ready" ? "no_matches" : status || "unavailable";
   }
 
@@ -119,6 +97,10 @@ export default class PersonalizedController extends Controller {
 
   get isPreparing() {
     return this.preparationStatus === "pending";
+  }
+
+  get needsInterest() {
+    return this.preparationStatus === "no_history";
   }
 
   get canRetryPreparation() {
@@ -138,9 +120,7 @@ export default class PersonalizedController extends Controller {
     this.recommendationsReady = false;
     this.retryingPreparation = false;
     this.#pollAttempts = 0;
-    if (
-      this.model?.personalizedFeedPreferences?.preparation_status === "pending"
-    ) {
+    if (this.model?.personalizedFeedStatus?.preparation_status === "pending") {
       this.#refreshedForReadiness = false;
     }
     this.#continuePreparation(this.#generation);
@@ -163,25 +143,6 @@ export default class PersonalizedController extends Controller {
   }
 
   @action
-  async selectMethod(method) {
-    if (this.switchingMethod || method === this.recommendationMethod) {
-      return;
-    }
-    this.switchingMethod = true;
-    try {
-      await ajax("/personalized-feed/preferences.json", {
-        type: "PUT",
-        data: { method },
-      });
-      await this.router.refresh();
-    } catch (error) {
-      popupAjaxError(error);
-    } finally {
-      this.switchingMethod = false;
-    }
-  }
-
-  @action
   async retryPreparation() {
     if (this.retryingPreparation) {
       return;
@@ -195,11 +156,11 @@ export default class PersonalizedController extends Controller {
       if (generation !== this.#generation) {
         return;
       }
-      const preferences = await ajax("/personalized-feed/status.json");
+      const feedStatus = await ajax("/personalized-feed/status.json");
       if (generation !== this.#generation) {
         return;
       }
-      this.model.set("personalizedFeedPreferences", preferences);
+      this.model.set("personalizedFeedStatus", feedStatus);
       this.#refreshedForReadiness = false;
       this.retryingPreparation = false;
       this.startPreparation();
@@ -220,8 +181,29 @@ export default class PersonalizedController extends Controller {
 
   @action
   async tuneFeed() {
-    await this.modal.show(PersonalizedFeedPreferencesModal);
-    this.router.refresh();
+    const model = this.model;
+    let changed = false;
+    let closed = false;
+    const refresh = () => {
+      if (
+        closed &&
+        changed &&
+        model === this.model &&
+        this.router.currentRouteName === "personalized"
+      ) {
+        this.router.refresh();
+      }
+    };
+    await this.modal.show(PersonalizedFeedPreferencesModal, {
+      model: {
+        onChange() {
+          changed = true;
+          refresh();
+        },
+      },
+    });
+    closed = true;
+    refresh();
   }
 
   @action
@@ -229,14 +211,43 @@ export default class PersonalizedController extends Controller {
     if (event.type === "auxclick" && event.button !== 1) {
       return;
     }
-    const link = event.target.closest(".raw-topic-link, a.title");
-    const evidence = link
-      ?.closest(".topic-list-item")
+    const keyboard = event.type === "keydown";
+    const newWindow = wantsNewWindow(event);
+    if (keyboard && (event.key !== "Enter" || !newWindow)) {
+      return;
+    }
+    if (this.bulkSelectHelper.bulkSelectEnabled && !newWindow) {
+      return;
+    }
+    const evidence = event.target
+      .closest(".topic-list-item")
       ?.querySelector("[data-pf-topic-id]");
-    if (evidence) {
+    if (!evidence) {
+      return;
+    }
+
+    const { pfTopicId, pfSnapshot } = evidence.dataset;
+    const link = event.target.closest("a[href]");
+    const topicLink =
+      link?.origin === window.location.origin &&
+      (link.dataset.topicId === pfTopicId ||
+        TOPIC_URL_REGEXP.exec(link.pathname)?.[2] === pfTopicId);
+    // Match TopicList::Item's full-row taps on mobile. Buttons, user
+    // cards, categories and tags are separate actions inside the row.
+    const mobileTap =
+      this.site.mobileView &&
+      !newWindow &&
+      event.target.matches(
+        ".topic-list-data, .main-link, .right, .topic-item-stats, .topic-item-stats__category-tags, .discourse-tags"
+      );
+    if (
+      topicLink ||
+      mobileTap ||
+      (keyboard && event.target.matches(".topic-list-item"))
+    ) {
       this.personalizedFeedTracker.record(
-        Number(evidence.dataset.pfTopicId),
-        evidence.dataset.pfSnapshot,
+        Number(pfTopicId),
+        pfSnapshot,
         "opened"
       );
       this.personalizedFeedTracker.flush();
@@ -256,29 +267,14 @@ export default class PersonalizedController extends Controller {
   }
 
   async #preparationUpdated() {
-    const generation = this.#generation;
-    if (this.switchingMethod) {
+    if (!this.#awaitingRecommendations() || this.recommendationsReady) {
       return;
     }
-    try {
-      const preferences = await ajax("/personalized-feed/status.json");
-      if (generation !== this.#generation) {
-        return;
-      }
-      if (preferences.recommendation_method !== this.recommendationMethod) {
-        this.router.refresh();
-        return;
-      }
-      this.model.set("personalizedFeedPreferences", preferences);
-      if (this.#awaitingRecommendations()) {
-        cancel(this.#pollTimer);
-        this.preparationDelayed = false;
-        this.preparationFailed = false;
-        this.#continuePreparation(generation);
-      }
-    } catch {
-      // Polling remains available when a notification cannot be resolved.
-    }
+    cancel(this.#pollTimer);
+    this.preparationDelayed = false;
+    this.preparationFailed = false;
+    this.#pollAttempts = 0;
+    await this.#pollPreparation(++this.#generation);
   }
 
   #awaitingRecommendations() {
@@ -289,7 +285,7 @@ export default class PersonalizedController extends Controller {
     if (generation !== this.#generation || !this.#awaitingRecommendations()) {
       return;
     }
-    const status = this.model?.personalizedFeedPreferences?.preparation_status;
+    const status = this.model?.personalizedFeedStatus?.preparation_status;
     if (status === "ready" && !this.#refreshedForReadiness) {
       if (this.hasTopics) {
         // A populated list is only replaced when the reader asks for it.
@@ -320,11 +316,11 @@ export default class PersonalizedController extends Controller {
     }
     this.#pollAttempts++;
     try {
-      const preferences = await ajax("/personalized-feed/status.json");
+      const feedStatus = await ajax("/personalized-feed/status.json");
       if (generation !== this.#generation || !this.#awaitingRecommendations()) {
         return;
       }
-      this.model.set("personalizedFeedPreferences", preferences);
+      this.model.set("personalizedFeedStatus", feedStatus);
       this.#continuePreparation(generation);
     } catch {
       if (generation === this.#generation) {

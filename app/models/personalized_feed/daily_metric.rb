@@ -21,6 +21,8 @@ end
 #  collaborative_preparations        :bigint           default(0), not null
 #  collaborative_visits              :bigint           default(0), not null
 #  day                               :date             not null
+#  diagnostics                       :jsonb            not null
+#  diagnostics_checkpoint            :jsonb            not null
 #  eligible_personalized_visits      :bigint           default(0), not null
 #  exposed                           :bigint           default(0), not null
 #  first_page_archive_topics         :bigint           default(0), not null

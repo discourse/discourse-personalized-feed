@@ -17,7 +17,7 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
 
   describe ".call" do
     it "finds shared appreciation without embeddings or a target reader's like history" do
-      SiteSetting.ai_embeddings_enabled = false
+      SiteSetting.ai_embeddings_enabled = false if SiteSetting.respond_to?(:ai_embeddings_enabled=)
 
       expect(described_class.call(seed)).to eq([related.id])
     end
@@ -53,6 +53,25 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
       prolific_likers.each { |user| 4.times { like_topic(Fabricate(:topic_with_op), [user]) } }
 
       expect(described_class.call(seed)).to eq([related.id, weak_match.id])
+    end
+
+    it "uses older public likes but never private likes to estimate the breadth of a liker" do
+      other = Fabricate(:topic_with_op)
+      likers = Fabricate.times(2, :user)
+      [seed, other].each { |topic| like_topic(topic, likers) }
+      older = Fabricate(:topic_with_op, last_posted_at: 2.years.ago)
+      like_topic(older, likers)
+
+      # If the year filter were applied before weighting, the newer ID would win.
+      expect(described_class.call(seed)).to eq([related.id, other.id])
+
+      hidden = Fabricate(:private_category, group: Fabricate(:group))
+      2.times do
+        topic = Fabricate(:topic_with_op, category: hidden)
+        like_topic(topic, [first_liker, second_liker])
+      end
+      Discourse.cache.clear
+      expect(described_class.call(seed)).to eq([related.id, other.id])
     end
 
     it "uses only public eligible topics as seeds and suggestions" do
