@@ -2,13 +2,13 @@
 
 import argparse
 import json
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 
 import numpy as np
 
 from experiment import activity, design, order
-from measures import Evaluation, K
+from measures import Coverage, Evaluation, K
 from neighbors import distances
 from run import batches, unseen
 from timeline import DAY, midnight
@@ -39,9 +39,8 @@ def quiet_orders(candidates, mask, features, weights, replies):
 
 def evaluate_quiet(data, report, start, days, cosine):
     result = Evaluation()
-    targets = slots = 0
-    exposure, found, changed = Counter(), Counter(), Counter()
-    stories = defaultdict(set)
+    coverage = Coverage()
+    changed = Counter()
     for t, xs, counts in batches(data, start, days, 3):
         context, replies = activity(t)
         pool, mask, values, _ = design(t, xs, cosine, context)
@@ -53,28 +52,23 @@ def evaluate_quiet(data, report, start, days, cosine):
             quiet_orders(pool, mask, values, report["weights"]["personal"], replies)
         )
         result.add(t.now, xs, counts, orders)
-        slots += K * len(xs)
-        quiet = [
-            (i, s)
-            for i, (_, _, _, labels) in enumerate(xs)
-            for s in labels
-            if replies[s] == 0
-        ]
-        targets += len(quiet)
-        for key, picks in orders.items():
-            found[key] += sum(s in picks[i] for i, s in quiet)
-            exposure[key] += int((replies[picks] == 0).sum())
-            changed[key] += int((picks[:, -1] != orders["personal"][:, -1]).sum())
-            stories[key].update(picks.ravel().tolist())
+        coverage.add(xs, orders, Coverage.bands(t, replies))
+        for key in ("guard", "hard"):
+            changed[key] += int((orders[key][:, -1] != orders["personal"][:, -1]).sum())
 
     summary = result.report()
+    summary["coverage"] = coverage.report()
+    slots = summary["cohorts"]["all"]["windows"] * K
+    targets = summary["coverage"]["labels"]["activity"][0]
     summary.update(quiet_targets=targets, slots=slots)
     for key, model in summary["cohorts"]["all"]["models"].items():
+        counts = summary["coverage"]["models"][key]
+        found = counts["recovered"]["activity"][0]
         model.update(
-            quiet_hits=found[key],
-            quiet_share=exposure[key] / slots,
-            quiet_recall=found[key] / targets if targets else None,
-            distinct_stories=len(stories[key]),
+            quiet_hits=found,
+            quiet_share=counts["exposure"]["activity"][0] / slots,
+            quiet_recall=found / targets if targets else None,
+            distinct_stories=counts["unique_offered"],
         )
         if key in ("guard", "hard"):
             model["changed"] = changed[key]

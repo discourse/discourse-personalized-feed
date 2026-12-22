@@ -1,10 +1,11 @@
 """Aggregate top-ten comparisons without writing any contributor-level output."""
 
-from collections import Counter
+from collections import Counter, defaultdict
+from typing import ClassVar
 
 import numpy as np
 
-from timeline import DAY
+from timeline import DAY, HOUR
 
 K = 10
 DISCOUNT = 1 / np.log2(np.arange(2, K + 2))
@@ -17,6 +18,70 @@ METRICS = (
     "displaced_hits",
     "top_one",
 )
+
+
+class Coverage:
+    """Count first comments and recommendation slots separately from successful lists."""
+
+    cuts: ClassVar[dict[str, list[int]]] = {
+        "activity": [1, 5, 20],
+        "imported_hours": [1, 3, 24, 72],
+        "recent_rank": [10, 30, 128],
+    }
+
+    def __init__(self):
+        self.labels = self.empty()
+        self.exposure = defaultdict(self.empty)
+        self.recovered = defaultdict(self.empty)
+        self.stories = defaultdict(Counter)
+
+    def empty(self):
+        return {
+            key: np.zeros(len(cuts) + 1, dtype=int) for key, cuts in self.cuts.items()
+        }
+
+    @classmethod
+    def bands(cls, timeline, commenters):
+        # Freeze the bands before advancing the timeline while Ruby ranks this batch.
+        rank = np.full(len(timeline.stories), len(timeline.stories))
+        rank[timeline.recent] = np.arange(len(timeline.recent))
+        values = {
+            "activity": commenters,
+            "imported_hours": (timeline.now - timeline.stories[:, 2]) / HOUR,
+            "recent_rank": rank,
+        }
+        return {
+            key: np.searchsorted(cuts, values[key], side="right")
+            for key, cuts in cls.cuts.items()
+        }
+
+    def add(self, examples, orders, bands):
+        rows, targets = np.array(
+            [(i, s) for i, (_, _, _, labels) in enumerate(examples) for s in labels]
+        ).T
+        for key, band in bands.items():
+            np.add.at(self.labels[key], band[targets], 1)
+        for name, picks in orders.items():
+            self.stories[name].update(picks.ravel().tolist())
+            found = targets[(picks[rows] == targets[:, None]).any(axis=1)]
+            for key, band in bands.items():
+                np.add.at(self.exposure[name][key], band[picks], 1)
+                np.add.at(self.recovered[name][key], band[found], 1)
+
+    def report(self):
+        def counts(bands):
+            return {k: v.tolist() for k, v in bands.items()}
+
+        models = {}
+        for name, stories in self.stories.items():
+            models[name] = {
+                "exposure": counts(self.exposure[name]),
+                "recovered": counts(self.recovered[name]),
+                "unique_offered": len(stories),
+                "top100_share": sum(n for _, n in stories.most_common(100))
+                / stories.total(),
+            }
+        return {"cuts": self.cuts, "labels": counts(self.labels), "models": models}
 
 
 def metrics(orders, labels):

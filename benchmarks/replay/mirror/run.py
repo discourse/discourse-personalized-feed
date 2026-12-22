@@ -13,7 +13,7 @@ from pathlib import Path
 import numpy as np
 
 from experiment import MODELS, activity, design, fit, order
-from measures import Evaluation, K
+from measures import Coverage, Evaluation, K
 from neighbors import Branch, branch_input, distances
 from timeline import DAY, HOUR, Timeline, midnight
 
@@ -83,17 +83,19 @@ def alternatives(t, examples, hot, cosine, weights):
     for name, coef in weights.items():
         picks[name] = order(candidates, allowed, values, coef)
     picks["swapped"] = order(candidates, allowed, swapped, weights["personal"])
-    return picks
+    return picks, Coverage.bands(t, velocity)
 
 
 def evaluate(data, start, days, hours, cosine, hamming, weights, workers):
     result = Evaluation()
+    coverage = Coverage()
     queue = deque()
 
     def consume():
-        now, examples, counts, picks, future = queue.popleft()
+        now, examples, counts, picks, bands, future = queue.popleft()
         picks["branch"] = future.result()
         result.add(now, examples, counts, picks)
+        coverage.add(examples, picks, bands)
 
     # Overlap CPU work in the Ruby scorer with the next Python cutoff. Each child
     # receives one request at a time, in the same order regardless of worker count.
@@ -110,8 +112,8 @@ def evaluate(data, start, days, hours, cosine, hamming, weights, workers):
             hot = t.sorted_by(t.hot())
             payload = branch_input(t, examples, hot, cosine, hamming)
             future = pool.submit(children[i % workers].rank, payload)
-            picks = alternatives(t, examples, hot, cosine, weights)
-            queue.append((t.now, examples, counts, picks, future))
+            picks, bands = alternatives(t, examples, hot, cosine, weights)
+            queue.append((t.now, examples, counts, picks, bands, future))
             if i % 32 == 0:
                 print(
                     f"{hours} h, cutoff {i + 1} of {days * 24 // hours}",
@@ -119,7 +121,7 @@ def evaluate(data, start, days, hours, cosine, hamming, weights, workers):
                 )
         while queue:
             consume()
-    return result.report()
+    return {**result.report(), "coverage": coverage.report()}
 
 
 def main():

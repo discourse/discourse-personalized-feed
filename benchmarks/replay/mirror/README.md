@@ -120,6 +120,14 @@ do not estimate absolute probabilities of engagement.
 - `extra_hits` and `displaced_hits` count individual targets gained and lost against
   the chronological ten. `gained_windows` and `lost_windows` count changes to binary
   success. `personal_minus` always subtracts the named comparator from `personal`.
+- Each horizon's `coverage` counts all first-comment targets (`labels`), simulated
+  recommendation slots (`exposure`) and targets found (`recovered`). The first
+  `activity` bin counts quiet stories. The rest group stories by 1–4, 5–19 or 20+
+  distinct commenters in the last hour. `imported_hours` measures age on the
+  mirror. `recent_rank` uses the zero-based position before excluding prior
+  participation. Each value in `cuts` starts the next bin. `unique_offered` counts
+  distinct stories across all lists and `top100_share` measures the share of all
+  slots occupied by the 100 most frequently recommended stories.
 - Each paired 95% interval uses 2,000 bootstrap samples. Group by contributor and
   separately by UTC day. Neither approach captures every dependency. The three
   interest cohorts use the number of selected stories, capped at 12. Contributors

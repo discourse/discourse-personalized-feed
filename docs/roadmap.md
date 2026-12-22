@@ -56,12 +56,27 @@ entry points for chronological and personalized discovery. Keep navigation and r
 instrumentation comparable and do not force a homepage switch. Assignment and measurement
 for the control arm require a separate reviewed experiment. They are not enabled here.
 
+On a busy site, compare with a third ordering based on recent activity alone if the
+sample supports three groups. The [mirror replay](../benchmarks/replay/mirror/README.md)
+includes a simple control that counts distinct commenters in the last hour and
+breaks ties by last post. To isolate the contribution of personal interests, compare
+two versions of the same ranker with the same candidate pool, exclusions, refresh
+schedule and layout. Omit the reader's interests in one version. Decide which
+comparison is primary before sizing the trial.
+
 - **Primary outcome** can be the fraction of assigned members who open and read a
   previously unvisited discussion for 30 seconds during a complete week. Count each
   assigned member once, including those who never try the entry point.
 - **Secondary checks** include returns on a later day, reads beyond the chronological
   top ten, short useful answers reported by readers, author and category concentration,
   hides and negative preferences. Track displacement of other reading across the site.
+- **Quieter discussions** can disappear even when total reading rises. Choose a
+  quiet period suited to the site's pace before the trial. At list construction,
+  mark whether each story has had any visible replies in that period. Compare the
+  share of slots given to quiet stories and the fraction of assigned readers who
+  read a previously unvisited quiet story for 30 seconds. Carry that flag through
+  attribution so a later reply cannot change the original classification. Compare
+  distinct topic counts across equal numbers of slots.
 - **Guardrails** include unauthorized topics or explanations, empty visits, report
   completeness, list p95 and p99, queue delay, statement timeouts, retries, Redis memory,
   database write pressure and moderation reports. Disable access on any privacy failure.

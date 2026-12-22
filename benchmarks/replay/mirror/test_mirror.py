@@ -9,7 +9,7 @@ import numpy as np
 
 from experiment import activity, affinity, design, fit, matched_donors, order, profiles
 from extract import ACTIVITY, CATALOG, catalog, extract
-from measures import DISCOUNT, Evaluation, metrics
+from measures import DISCOUNT, Coverage, Evaluation, metrics
 from neighbors import Branch, branch_input, distances, neighbors
 from quiet import quiet_orders
 from timeline import DAY, HOUR, Timeline, midnight, profile
@@ -260,6 +260,50 @@ class RankingTest(unittest.TestCase):
 
 
 class MeasuresTest(unittest.TestCase):
+    def test_coverage_tracks_all_targets_at_the_time_lists_were_created(self):
+        t, _, _ = scenario()
+        rank = t.recent.copy()
+        sample = rank[[0, 10, 30, 128]]
+        t.stories[sample, 2] = NOW - np.array([1, 3, 24, 72]) * HOUR
+        commenters = np.zeros(len(t.stories))
+        commenters[sample] = [0, 1, 5, 20]
+        bands = Coverage.bands(t, commenters)
+        # The Ruby worker may return after the next cutoff changes all three bands.
+        t.advance(NOW + DAY)
+        commenters.fill(30)
+        examples = [
+            (1, [], set(), sample.tolist()),
+            (2, [], set(), [sample[0]]),
+        ]
+        lists = np.stack([rank[:10], rank[:10]])
+        coverage = Coverage()
+        misses = np.stack([rank[11:21], rank[11:21]])
+        coverage.add(examples, {"latest": lists, "miss": misses}, bands)
+        report = coverage.report()
+        self.assertEqual(report["labels"]["activity"], [2, 1, 1, 1])
+        self.assertEqual(report["labels"]["recent_rank"], [2, 1, 1, 1])
+        self.assertEqual(report["labels"]["imported_hours"], [0, 2, 1, 1, 1])
+        latest = report["models"]["latest"]
+        self.assertEqual(latest["exposure"]["activity"], [20, 0, 0, 0])
+        self.assertEqual(latest["recovered"]["activity"], [2, 0, 0, 0])
+        self.assertEqual(latest["unique_offered"], 10)
+        self.assertEqual(latest["top100_share"], 1.0)
+        self.assertEqual(report["models"]["miss"]["recovered"]["activity"], [0] * 4)
+
+    def test_concentration_counts_repeat_slots_across_cutoffs(self):
+        t, _, _ = scenario()
+        bands = Coverage.bands(t, np.zeros(len(t.stories)))
+        picks = t.recent[:110].reshape(11, 10)
+        examples = [(u, [], set(), [row[0]]) for u, row in enumerate(picks)]
+        coverage = Coverage()
+        coverage.add(examples, {"personal": picks}, bands)
+        coverage.add(examples[:1], {"personal": picks[:1]}, bands)
+        counts = coverage.report()["models"]["personal"]
+        self.assertEqual(counts["unique_offered"], 110)
+        self.assertAlmostEqual(counts["top100_share"], 110 / 120)
+        self.assertEqual(counts["exposure"]["activity"][0], 120)
+        self.assertEqual(counts["recovered"]["activity"][0], 12)
+
     def test_hits_recall_displacement_and_pairing(self):
         latest = np.arange(10)
         shifted = np.arange(1, 11)
