@@ -4,6 +4,10 @@
 participate in for the first time during the next day? This is a check on the ranking rules
 under a public proxy. It gives no estimate of the effect of actually showing the feed.
 
+The separate [Hacker News mirror replay](mirror/README.md) accounts for import delays,
+compares the branch with Hot and reply activity, and tests how long interests and
+story activity can be cached independently.
+
 ## Results
 
 2022 was the development period. An early Music variant relying mostly on relevance with

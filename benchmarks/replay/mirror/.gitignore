@@ -1,0 +1,9 @@
+# Local inputs and aggregate reports can come from a private site backup.
+*.sql*
+*.npz
+*.npy
+*.json
+*.jsonl
+venv/
+.venv/
+__pycache__/
