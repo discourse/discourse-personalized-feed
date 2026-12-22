@@ -20,11 +20,12 @@ RSpec.describe RetirePersonalizedFeedMethodSelection do
         VALUES ('personalized_feed_method_choice_groups', '3', NOW(), NOW()),
                ('unrelated_test_setting', '3', NOW(), NOW())
       SQL
-      DB.exec(<<~SQL)
-        INSERT INTO site_setting_localizations (setting_name, locale, value, created_at, updated_at)
-        VALUES ('personalized_feed_collaborative_groups', 'en', '1', NOW(), NOW()),
-               ('unrelated_test_setting', 'en', '1', NOW(), NOW())
-      SQL
+      localized = ActiveRecord::Base.connection.table_exists?(:site_setting_localizations)
+      DB.exec(<<~SQL) if localized
+          INSERT INTO site_setting_localizations (setting_name, locale, value, created_at, updated_at)
+          VALUES ('personalized_feed_collaborative_groups', 'en', '1', NOW(), NOW()),
+                 ('unrelated_test_setting', 'en', '1', NOW(), NOW())
+        SQL
       state = PersonalizedFeed::UserState.for_update(user.id)
       state.update!(
         model: "new",
@@ -49,11 +50,13 @@ RSpec.describe RetirePersonalizedFeedMethodSelection do
           "SELECT name FROM site_setting_groups WHERE name IN ('personalized_feed_method_choice_groups', 'unrelated_test_setting')",
         ),
       ).to eq(["unrelated_test_setting"])
-      expect(
-        DB.query_single(
-          "SELECT setting_name FROM site_setting_localizations WHERE setting_name IN ('personalized_feed_collaborative_groups', 'unrelated_test_setting')",
-        ),
-      ).to eq(["unrelated_test_setting"])
+      if localized
+        expect(
+          DB.query_single(
+            "SELECT setting_name FROM site_setting_localizations WHERE setting_name IN ('personalized_feed_collaborative_groups', 'unrelated_test_setting')",
+          ),
+        ).to eq(["unrelated_test_setting"])
+      end
       expect(UserCustomField.where(user_id: user.id, name: "personalized_feed_method")).not_to exist
       expect(UserCustomField.find_by!(user_id: user.id, name: "other_field").value).to eq("keep")
       expect(state.reload).to have_attributes(

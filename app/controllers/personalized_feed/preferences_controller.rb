@@ -12,7 +12,8 @@ module PersonalizedFeed
     end
 
     def interests
-      raise Discourse::InvalidAccess unless guardian.can_search?
+      # The endpoint already requires login. Honor the search permission where core exposes it.
+      raise Discourse::InvalidAccess if guardian.respond_to?(:can_search?) && !guardian.can_search?
       term = params[:q]
       if !term.is_a?(String) || term.include?("\u0000") ||
            !term.strip.length.between?(SiteSetting.min_search_term_length, 100)

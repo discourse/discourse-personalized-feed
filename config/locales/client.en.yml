@@ -117,7 +117,7 @@ en:
         users: "Unique readers"
         users_help: "Estimated number of people who opened the feed in this period."
         ready: "Ready on arrival"
-        ready_help: "%{ratio} visits showed at least one personalized topic on the first page."
+        ready_help: "%{ratio} visits (%{rate}) showed at least one personalized topic on the first page."
         discovery_reads: "Discovery reads"
         discovery_reads_help: "A reader opened a personalized topic they hadn’t visited and spent at least 30 seconds reading it within 30 minutes."
         daily_visits: "Daily visits"

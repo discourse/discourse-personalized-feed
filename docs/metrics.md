@@ -16,7 +16,7 @@ can come entirely from the fallback list.
 | Unique readers | Estimated distinct members who opened the feed during the period. |
 | Active members with access | Estimated eligible members observed via site activity or a feed visit, even when the warm queue is full. This measures observed activity, not total enabled accounts. |
 | Returning readers | Estimated visitors with a previous visit on a different UTC day within the preceding seven days. That earlier day may precede the report. This is a count, not a cohort retention rate. |
-| Ready on arrival | Fraction of new first pages that actually contain at least one personal match. A preparation completing later leaves the original state unchanged. |
+| Ready on arrival | Fraction of new first pages that actually contain at least one personal match. A preparation completing later leaves the original state unchanged. Older versions of Discourse show a count on the tile. The tooltip gives both the count and rate. |
 | Discovery read | An unvisited personalized recommendation opened from the feed with at least 30 seconds of supported reading time within 30 minutes. |
 | Readers with a discovery | Estimated distinct members with at least one discovery read. |
 

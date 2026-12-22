@@ -53,18 +53,24 @@ export default class PersonalizedFeedAdmin extends Component {
   get tiles() {
     const data = this.report;
     return [
-      { key: "visits", value: count(data.visits) },
-      { key: "users", value: count(data.users) },
+      { key: "visits", value: data.visits },
+      { key: "users", value: data.users },
       {
         key: "ready",
-        value: percent(data.ready_visits, data.visits),
+        // Earlier DStatTiles displays the count and ignores formattedValue.
+        value: data.ready_visits,
+        formattedValue: percent(data.ready_visits, data.visits),
         ratio: ratio(data.ready_visits, data.visits),
       },
-      { key: "discovery_reads", value: count(data.discovery_reads) },
+      { key: "discovery_reads", value: data.discovery_reads },
     ].map((tile) => ({
       ...tile,
+      formattedValue: tile.formattedValue ?? count(tile.value),
       label: label(tile.key),
-      tooltip: label(`${tile.key}_help`, { ratio: tile.ratio }),
+      tooltip: label(`${tile.key}_help`, {
+        ratio: tile.ratio,
+        rate: tile.formattedValue,
+      }),
     }));
   }
 
@@ -136,7 +142,7 @@ export default class PersonalizedFeedAdmin extends Component {
             <tiles.Tile
               @label={{tile.label}}
               @value={{tile.value}}
-              @formattedValue={{tile.value}}
+              @formattedValue={{tile.formattedValue}}
               @tooltip={{tile.tooltip}}
             />
           {{/each}}

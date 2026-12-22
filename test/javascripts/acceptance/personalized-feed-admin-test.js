@@ -1,4 +1,4 @@
-import { click, visit } from "@ember/test-helpers";
+import { click, triggerEvent, visit } from "@ember/test-helpers";
 import { test } from "qunit";
 import { acceptance } from "discourse/tests/helpers/qunit-helpers";
 
@@ -150,7 +150,12 @@ acceptance("Personalized feed admin", function (needs) {
   test("shows reach, selectable UTC days and reading by source", async function (assert) {
     await visit(URL);
     assert.dom(`${REPORT} .d-stat-tile`).exists({ count: 4 });
-    assert.dom(`${REPORT} .d-stat-tiles`).includesText("78.1%");
+    // The first release with stat tiles displays the raw count. Newer
+    // releases show the formatted rate. Both expose the numerator and rate.
+    const ready = `${REPORT} .d-stat-tile:has(.d-stat-tile__value[title="25"])`;
+    assert.dom(`${ready} .d-stat-tile__value`).hasText(/^\s*(25|78\.1%)\s*$/);
+    await triggerEvent(`${ready} .d-stat-tile__tooltip`, "pointermove");
+    assert.dom(".fk-d-tooltip__content").includesText("25 / 32 visits (78.1%)");
     assert.dom(`${TREND}__bar`).exists({ count: 7 });
     assert.dom(`${TREND}__details`).includesText("7 discovery reads");
     await click('[data-day="2026-12-17"]');

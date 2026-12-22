@@ -13,7 +13,10 @@ class RetirePersonalizedFeedMethodSelection < ActiveRecord::Migration[8.0]
     names = RETIRED_SETTINGS.map { |name| connection.quote(name) }.join(", ")
     execute "DELETE FROM site_settings WHERE name IN (#{names})"
     execute "DELETE FROM site_setting_groups WHERE name IN (#{names})"
-    execute "DELETE FROM site_setting_localizations WHERE setting_name IN (#{names})"
+    # Site setting localization was introduced after the minimum supported core.
+    if table_exists?(:site_setting_localizations)
+      execute "DELETE FROM site_setting_localizations WHERE setting_name IN (#{names})"
+    end
 
     # Run after the last worker that could still write a second inventory has stopped.
     in_batches("user_custom_fields", "name = 'personalized_feed_method'") do |ids|
