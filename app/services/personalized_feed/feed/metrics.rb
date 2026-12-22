@@ -7,12 +7,17 @@ module PersonalizedFeed
       RETENTION = 90.days
       PERIODS = [7, 28].freeze
       # RECORD receives the counters hash, then these sketches in order,
-      # then the expiring user hash. Keep the Lua key indices in sync.
+      # then the expiring user hash and optional first-page topic sketches.
+      # Keep the Lua key indices in sync.
       SKETCHES = {
         users: "visitors",
         returning_users: "returning",
         discovery_readers: "discoveries",
         eligible_users: "eligible",
+      }.freeze
+      TOPIC_SKETCHES = {
+        distinct_first_page_topics: "first_page_topics",
+        distinct_quiet_topics: "quiet_topics",
       }.freeze
       # Keep checkpointing pre-upgrade counters while old workers and Redis hashes drain.
       LEGACY_COUNTERS =
@@ -61,9 +66,11 @@ module PersonalizedFeed
         combined_topics
         semantic_topics
         collaborative_topics
+        participants_topics
         tag_topics
         category_topics
       ].freeze
+      ACTIVITY_GROUPS = %w[quiet_topics active_topics unmeasured_topics].freeze
       STAGES = %w[served exposed opened reads].freeze
       OUTCOMES = %w[ready no_history no_matches failed].freeze
       BUCKETS = {
@@ -88,6 +95,7 @@ module PersonalizedFeed
             empty_first_pages
             fill_only_visits
             stale_visits
+            momentum_visits
             unseen_first_five
             continuing_first_five
             caught_up_first_five
@@ -124,7 +132,7 @@ module PersonalizedFeed
             fill_timeouts
           ] +
             SOURCES.product(STAGES + ["first_page"]).map { |source, stage| :"#{source}_#{stage}" } +
-            (DISCOVERY_GROUPS + POSITION_GROUPS.values + EVIDENCE_GROUPS)
+            (DISCOVERY_GROUPS + POSITION_GROUPS.values + EVIDENCE_GROUPS + ACTIVITY_GROUPS)
               .product(STAGES)
               .map { |group, stage| :"#{group}_#{stage}" } +
             OUTCOMES.map { |status| :"pending_#{status}" } + TIMING_COUNTERS
@@ -146,7 +154,16 @@ module PersonalizedFeed
         else
           redis.call('hsetnx', KEYS[1], '__generation', 'legacy')
         end
-        for index = 7, #ARGV, 2 do
+        -- A first page supplies one array of topic IDs per optional sketch.
+        -- Redis retains only the distinct-count registers, never the arrays.
+        for index = 7, #KEYS do
+          local topics = cjson.decode(ARGV[index])
+          if #topics > 0 then
+            redis.call('pfadd', KEYS[index], unpack(topics))
+            redis.call('expire', KEYS[index], ARGV[2])
+          end
+        end
+        for index = #KEYS + 1, #ARGV, 2 do
           redis.call('hincrby', KEYS[1], ARGV[index], ARGV[index + 1])
         end
         redis.call('expire', KEYS[1], ARGV[2])
@@ -175,7 +192,7 @@ module PersonalizedFeed
         { "#{name}_ms_#{bound}": 1 }
       end
 
-      def self.record(user_id, counts)
+      def self.record(user_id, counts, first_page = nil)
         counts =
           counts.slice(*ALL_COUNTERS).transform_values(&:to_i).select { |_, count| count > 0 }
         return if counts.empty?
@@ -185,6 +202,12 @@ module PersonalizedFeed
           *SKETCHES.values.map { |name| sketch_key(name, day) },
           State.key(user_id),
         ]
+        topic_sets = []
+        if first_page.present?
+          keys.concat(TOPIC_SKETCHES.values.map { |name| sketch_key(name, day) })
+          topic_sets << first_page.pluck(:topic_id).to_json
+          topic_sets << first_page.filter_map { |row| row[:topic_id] if row[:quiet] }.to_json
+        end
         State.execute(
           RECORD,
           keys,
@@ -195,6 +218,7 @@ module PersonalizedFeed
             counts[:visits] ? "1" : "0",
             counts[:discovery_reads] ? "1" : "0",
             day.jd,
+            *topic_sets,
             *counts.flatten,
           ],
         )
@@ -227,11 +251,13 @@ module PersonalizedFeed
               counts.each { |name, count| totals[name] += count }
               counts.slice(*TREND_COUNTERS).merge(day: day.iso8601)
             end
-        SKETCHES.each do |counter, name|
-          totals[counter] = Discourse.redis.pfcount(
-            *days.map { |day| Discourse.redis.namespace_key(sketch_key(name, day)) },
-          )
-        end
+        SKETCHES
+          .merge(TOPIC_SKETCHES)
+          .each do |counter, name|
+            totals[counter] = Discourse.redis.pfcount(
+              *days.map { |day| Discourse.redis.namespace_key(sketch_key(name, day)) },
+            )
+          end
         totals[:days] = period
         totals[:daily] = trend
         totals[:timings] = BUCKETS.to_h { |name, bounds| [name, timing(totals, name, bounds)] }

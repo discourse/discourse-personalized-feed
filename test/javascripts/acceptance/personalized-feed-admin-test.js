@@ -77,7 +77,25 @@ function report(days = 7) {
     positions_1_5_opened: 21,
     positions_1_5_reads: 14,
     semantic_topics_served: 80,
-    collaborative_topics_served: 76,
+    collaborative_topics_served: 60,
+    participants_topics_served: 16,
+    active_topics_served: 320,
+    quiet_topics_served: 80,
+    quiet_topics_exposed: 51,
+    quiet_topics_opened: 18,
+    quiet_topics_reads: 9,
+    unmeasured_topics_served: 100,
+    momentum_visits: 23,
+    distinct_first_page_topics: 120,
+    distinct_quiet_topics: 37,
+    momentum: {
+      active: 38,
+      minimum_active: 4,
+      topics: 128,
+      measured_at: 1797939000,
+      duration_ms: 370,
+      errors: [],
+    },
     tag_topics_served: 63,
     category_topics_served: 21,
     recent_first_page: 325,
@@ -102,7 +120,7 @@ function report(days = 7) {
     embedded_seeds: 228,
     semantic_matched_seeds: 102,
     collaborative_matched_seeds: 186,
-    ranking_version: 7,
+    ranking_version: 8,
     embeddings_available: true,
     health: { last_success: "2026-12-22T15:05:00Z" },
     topic_activity: {
@@ -199,7 +217,8 @@ acceptance("Personalized feed admin", function (needs) {
     assert.dom('[data-metric="personalized_first_page"]').includesText("80%");
     assert.dom('[data-metric="unseen_first_five"]').includesText("75%");
     assert.dom('[data-metric="recent_first_page"]').includesText("65%");
-    assert.dom('[data-group="evidence"] meter').exists({ count: 5 });
+    assert.dom('[data-group="evidence"] meter').exists({ count: 6 });
+    assert.dom('[data-metric="participants_topics"]').includesText("4%");
     assert.dom(REPORT).doesNotIncludeText("NaN");
   });
 
@@ -219,6 +238,18 @@ acceptance("Personalized feed admin", function (needs) {
       );
     assert.dom(`${table} [data-metric="positions_1_5"]`).doesNotExist();
     assert.dom(table).includesText("Placement and topic age");
+    await click('.personalized-feed-admin__grouping input[value="replies"]');
+    assert
+      .dom(`${table} [data-metric="quiet_topics"]`)
+      .hasText(
+        "No recent replies Delivered 80 Viewed 51 Opened 18 Read for 30s 9"
+      );
+    assert
+      .dom(`${table} [data-metric="unmeasured_topics"]`)
+      .includesText("100");
+    assert.dom(table).includesText("hour before the activity sample");
+    assert.dom(table).includesText("120 distinct topics");
+    assert.dom(table).includesText("37 appeared at least once");
   });
 
   test("distinguishes preparation from page contents and reports timing bounds", async function (assert) {
@@ -233,6 +264,28 @@ acceptance("Personalized feed admin", function (needs) {
       .dom('[data-metric="semantic_matched_seeds"] dd')
       .hasText("102 / 228");
     assert.dom(REPORT).includesText("120 were active within 30 days");
+    assert.dom(REPORT).includesText("38 of the 128");
+    assert.dom(REPORT).includesText("Sampling took 370 ms");
+    assert.dom('[data-metric="momentum_visits"] dd').hasText("23");
+  });
+
+  test("keeps the sample count and explains the threshold on quieter sites", async function (assert) {
+    data.momentum.active = 2;
+    data.momentum.sparse = true;
+    await visit(URL);
+    await click(`${VIEWS} input[value="operations"]`);
+    assert.dom(REPORT).includesText("2 of the 128");
+    assert.dom(REPORT).includesText("At least 4 topics need recent replies");
+    assert.dom(REPORT).includesText("Sampling took 370 ms");
+  });
+
+  test("shows when a public activity refresh failed or has partial comparisons", async function (assert) {
+    data.momentum.errors = ["overlap"];
+    data.momentum.timed_out = true;
+    await visit(URL);
+    await click(`${VIEWS} input[value="operations"]`);
+    assert.dom(REPORT).includesText("latest activity sample timed out");
+    assert.dom(REPORT).includesText("Some comparisons");
   });
 
   test("shows operations even before the first visit and handles missing samples", async function (assert) {
@@ -240,7 +293,7 @@ acceptance("Personalized feed admin", function (needs) {
       days: 7,
       visits: 0,
       embeddings_available: false,
-      ranking_version: 7,
+      ranking_version: 8,
       health: { last_error: "TimeoutError", failed_at: "2026-12-20T15:00:00Z" },
     };
     await visit(URL);

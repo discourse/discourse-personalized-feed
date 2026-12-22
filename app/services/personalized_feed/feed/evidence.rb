@@ -68,7 +68,7 @@ module PersonalizedFeed
             @categories[topic_id] != SiteSetting.uncategorized_category_id
         when "tag"
           @tags[seed_id] && @tags[topic_id]&.intersect?(@tags[seed_id])
-        when "semantic", "collaborative"
+        when "semantic", "collaborative", "participants"
           true
         end
       end

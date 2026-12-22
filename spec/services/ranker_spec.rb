@@ -43,6 +43,45 @@ RSpec.describe PersonalizedFeed::Feed::Ranker do
   end
 
   describe ".call" do
+    context "with a busy activity sample" do
+      let(:momentum) do
+        activity = (1..20).to_h { |id| [id, { quiet: false, score: 0.0 }] }
+        PersonalizedFeed::Feed::Momentum.new(activity, [], {})
+      end
+      let(:matches) { (1..11).map { |id| match_row(id, 2.0).merge(quiet: false) } }
+
+      it "leads with a personal match and mixes in other active discussions only on merit" do
+        fresh = (12..17).map { |id| match_row(id, 3.0).merge(source: "fresh", read_state: :unseen) }
+        result = described_class.call(matches + fresh, limit: 10, momentum:)
+        expect(result.pluck(:source)).to eq(%w[personalized fresh] * 5)
+
+        fresh.each { |row| row[:score] = 0.1 }
+        result = described_class.call(matches + fresh, limit: 10, momentum:)
+        expect(result.pluck(:source)).to eq(["personalized"] * 10)
+      end
+
+      it "reserves at most one competitive, unseen quiet match at position ten" do
+        quiet = match_row(20, 1.0).merge(quiet: true, read_state: :unseen)
+        rows = matches + [quiet, quiet.merge(topic_id: 21, score: 1.1)]
+        result = described_class.call(rows, limit: 11, momentum:)
+        expect(result.pluck(:topic_id)).to eq([11, 10, 9, 8, 7, 6, 5, 4, 3, 21, 2])
+        matches.last[:quiet] = true
+        expect(described_class.call(rows, limit: 10, momentum:).last[:topic_id]).to eq(2)
+      end
+
+      it "never promotes weak, read, unmeasured or penalized matches into the discovery slot" do
+        quiet = match_row(20, 1.5).merge(quiet: true, read_state: :unseen)
+        alternatives = [
+          quiet.merge(score: 0.99),
+          quiet.merge(topic_id: 21, read_state: :continuing),
+          quiet.merge(topic_id: 22, quiet: nil),
+          quiet.merge(topic_id: 23, penalized: true),
+        ]
+        result = described_class.call(matches + alternatives, limit: 10, momentum:)
+        expect(result.pluck(:topic_id)).to eq((2..11).to_a.reverse)
+      end
+    end
+
     it "spreads near ties across interests and authors without burying a much stronger match" do
       rows = [
         match_row(5, 0.29),

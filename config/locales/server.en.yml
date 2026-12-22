@@ -1,6 +1,6 @@
 en:
   site_settings:
-    personalized_feed_enabled: "Enable the For you topic feed using activity in public topics, shared likes, and existing topic embeddings when available."
+    personalized_feed_enabled: "Enable For you using reading interests, recent public replies, shared likes and existing topic embeddings when available."
     personalized_feed_allowed_groups: "Groups allowed to use the personalized feed."
     personalized_feed_excluded_categories: "Categories excluded from recommendations and interest evidence."
     personalized_feed_excluded_tags: "Tags excluded from recommendations and interest evidence."

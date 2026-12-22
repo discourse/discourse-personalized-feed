@@ -81,15 +81,21 @@ const EVIDENCE = [
   "combined_topics",
   "semantic_topics",
   "collaborative_topics",
+  "participants_topics",
   "tag_topics",
   "category_topics",
 ];
+const FIRST_PAGE_GROUPS = {
+  position: POSITIONS,
+  support: EVIDENCE,
+  replies: ["active_topics", "quiet_topics", "unmeasured_topics"],
+};
 const TIMINGS = ["build", "queue", "prepare", "wait"];
 const BOUNDS = ["samples", "p50", "p95"];
 
 export default class PersonalizedFeedReport extends Component {
   @tracked grouping = "position";
-  groupings = ["position", "support"].map((value) => ({
+  groupings = Object.keys(FIRST_PAGE_GROUPS).map((value) => ({
     value,
     label: label(value),
   }));
@@ -100,8 +106,24 @@ export default class PersonalizedFeedReport extends Component {
   }
 
   get firstPageRows() {
-    return this.readingRows(
-      this.grouping === "position" ? POSITIONS : EVIDENCE
+    return this.readingRows(FIRST_PAGE_GROUPS[this.grouping]);
+  }
+
+  get firstPageDescription() {
+    const model = this.args.model;
+    if (this.grouping === "replies" && model.distinct_first_page_topics) {
+      const slots = FIRST_PAGE_GROUPS.replies.reduce(
+        (total, key) => total + (model[`${key}_served`] ?? 0),
+        0
+      );
+      return label("replies_reach", {
+        topics: count(model.distinct_first_page_topics),
+        slots: count(slots),
+        quiet: count(model.distinct_quiet_topics),
+      });
+    }
+    return label(
+      this.grouping === "position" ? "positions_note" : `${this.grouping}_note`
     );
   }
 
@@ -261,6 +283,7 @@ export default class PersonalizedFeedReport extends Component {
         "empty_first_pages",
         "stale_visits",
         "fill_timeouts",
+        "momentum_visits",
       ]),
       this.#group("preparations", [
         "demand_preparations",
@@ -317,6 +340,19 @@ export default class PersonalizedFeedReport extends Component {
     return label(data?.error ? "activity_timeout" : "activity_missing");
   }
 
+  get momentum() {
+    const data = this.args.model.momentum;
+    if (!data?.measured_at) {
+      return label("momentum_missing");
+    }
+    return label("momentum", {
+      active: count(data.active),
+      topics: count(data.topics),
+      duration: count(data.duration_ms),
+      date: moment.unix(data.measured_at).utc().format("lll"),
+    });
+  }
+
   get health() {
     const status = this.args.model.health;
     if (status?.last_error) {
@@ -361,11 +397,7 @@ export default class PersonalizedFeedReport extends Component {
       </div>
       <SummaryTable
         @columns={{READ_STAGES}}
-        @description={{if
-          (eq this.grouping "position")
-          (label "positions_note")
-          (label "support_note")
-        }}
+        @description={{this.firstPageDescription}}
         @heading={{this.grouping}}
         @rows={{this.firstPageRows}}
         @section="first_page_reading"
@@ -390,6 +422,19 @@ export default class PersonalizedFeedReport extends Component {
             (label "embeddings_unavailable")
           }}</p>
         <p>{{this.activity}}</p>
+        <p>{{this.momentum}}</p>
+        {{#if @model.momentum.sparse}}
+          <p>{{label
+              "momentum_sparse"
+              minimum=@model.momentum.minimum_active
+            }}</p>
+        {{/if}}
+        {{#if @model.momentum.timed_out}}
+          <p class="alert alert-warning">{{label "momentum_timeout"}}</p>
+        {{/if}}
+        {{#if @model.momentum.errors.length}}
+          <p class="alert alert-warning">{{label "momentum_partial"}}</p>
+        {{/if}}
       </section>
       <SummaryTable
         @columns={{BOUNDS}}

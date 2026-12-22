@@ -1,5 +1,5 @@
 -- Daily delivery, views, opens and reads. Each breakdown has its own population.
--- Never sum across breakdowns. Position and evidence cover the first page only.
+-- Never sum across breakdowns. Position, reply activity and evidence cover page one.
 -- Source and discovery cover every page. Discovery requires an unseen personal match.
 -- Repeated reports of the same stage for an issued topic in one snapshot are counted once.
 -- Reads may follow opens from the previous day. Opens can precede measured views.
@@ -23,9 +23,13 @@ CROSS JOIN (
     ('position', 'positions_1_5'),
     ('position', 'positions_6_10'),
     ('position', 'positions_11_plus'),
+    ('replies', 'active_topics'),
+    ('replies', 'quiet_topics'),
+    ('replies', 'unmeasured_topics'),
     ('evidence', 'combined_topics'),
     ('evidence', 'semantic_topics'),
     ('evidence', 'collaborative_topics'),
+    ('evidence', 'participants_topics'),
     ('evidence', 'tag_topics'),
     ('evidence', 'category_topics')
 ) AS s(breakdown, source)

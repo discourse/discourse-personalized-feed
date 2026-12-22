@@ -33,7 +33,9 @@ export default class PersonalizedFeedReasons extends Component {
       this.topic.personalized_reasons?.[0] || {};
     if (
       title &&
-      ["semantic", "collaborative", "tag", "category"].includes(kind)
+      ["semantic", "collaborative", "participants", "tag", "category"].includes(
+        kind
+      )
     ) {
       return i18n(`personalized_feed.reasons.${kind}`, { title });
     }

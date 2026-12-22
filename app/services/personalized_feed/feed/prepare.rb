@@ -102,6 +102,10 @@ module PersonalizedFeed
                 "ready"
               elsif seeds.empty?
                 "no_history"
+              elsif Build.ready?(user, inventory.merge(profile: profile[:rows]), scope:)
+                # A live match can be ready even when the durable pool is empty.
+                # Keep the background retrieval coverage counter independent.
+                "ready"
               else
                 "no_matches"
               end

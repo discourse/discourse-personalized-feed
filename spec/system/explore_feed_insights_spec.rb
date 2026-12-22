@@ -44,13 +44,15 @@ RSpec.describe "Explore personalized feed insights" do
     ]
     visits_by_day.each_with_index do |visits, index|
       freeze_time(today - (27 - index).days)
+      delivered =
+        Array.new(27) { |slot| { topic_id: index * 9 + slot + 1, quiet: slot.between?(18, 21) } }
       readers
         .first(visits)
         .each_with_index do |member, i|
           PersonalizedFeed::Feed::Metrics.record(
             member.id,
-            visits: 1,
-            discovery_reads: i < visits - 2 ? 1 : 0,
+            { visits: 1, discovery_reads: i < visits - 2 ? 1 : 0 },
+            i.zero? ? delivered : nil,
           )
         end
       PersonalizedFeed::Feed::Metrics.record(
@@ -95,11 +97,23 @@ RSpec.describe "Explore personalized feed insights" do
         semantic_topics_exposed: 4,
         semantic_topics_opened: 2,
         semantic_topics_reads: 2,
-        collaborative_topics_served: 3,
-        collaborative_topics_exposed: 2,
+        collaborative_topics_served: 2,
+        collaborative_topics_exposed: 1,
         collaborative_topics_opened: 1,
         collaborative_topics_reads: 1,
+        participants_topics_served: 1,
+        participants_topics_exposed: 1,
         category_topics_served: 1,
+        momentum_visits: 4,
+        active_topics_served: 18,
+        active_topics_exposed: 14,
+        active_topics_opened: 8,
+        active_topics_reads: 5,
+        quiet_topics_served: 4,
+        quiet_topics_exposed: 3,
+        quiet_topics_opened: 2,
+        quiet_topics_reads: 1,
+        unmeasured_topics_served: 5,
         recent_first_page: 22,
         older_first_page: 5,
         unseen_first_five: 10,
@@ -163,11 +177,17 @@ RSpec.describe "Explore personalized feed insights" do
     expect(insights).to have_metric("positions_1_5", "504")
     insights.show_reading_table
     screenshot_marker(label: "personalized-feed-admin-position")
-    insights.group_reading_by_evidence
+    insights.group_reading_by("support")
     expect(insights).to have_reading("combined_topics", "280")
     insights.show_reading_table
     screenshot_marker(label: "personalized-feed-admin-evidence")
+    insights.group_reading_by("replies")
+    expect(insights).to have_reading("quiet_topics", "112")
+    expect(insights).to have_reading("active_topics", "504")
+    insights.show_reading_table
+    screenshot_marker(label: "personalized-feed-admin-replies")
     insights.show_report("operations")
+    expect(insights).to have_metric("momentum_visits", "112")
     expect(insights).to have_metric("build", "50 ms")
     expect(insights).to have_metric("build", "100 ms")
     expect(insights).to have_metric("wait", "2 s")

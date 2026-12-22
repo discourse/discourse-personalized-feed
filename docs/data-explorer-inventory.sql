@@ -1,6 +1,7 @@
 -- Current prepared state. Reader and site exclusions can change after preparation.
 -- Expiry checks do not verify the current retrieval model or group assignment or delivery-time
 -- visibility/mute/exclusion filters. Use daily metrics for actual delivery.
+-- This query excludes matches computed from the short-lived shared activity sample.
 SELECT
   COUNT(*) AS stored_user_records,
   COUNT(*) FILTER (

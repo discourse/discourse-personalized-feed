@@ -23,7 +23,7 @@ type Status = {
 
 type Reason =
   | {
-      kind: "semantic" | "collaborative" | "tag" | "category";
+      kind: "semantic" | "collaborative" | "participants" | "tag" | "category";
       seed_title: string;
     }
   | { kind: "fresh" | "popular" | "followed" };

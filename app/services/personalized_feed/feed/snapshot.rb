@@ -177,6 +177,7 @@ module PersonalizedFeed
           rows:
             rows.map do |row|
               item = row.slice(:topic_id, :source)
+              item[:quiet] = row[:quiet] unless row[:quiet].nil?
               if row[:source] == "personalized"
                 item[:signals] = row[:signals]
                 item[:outside_recent] = true if row[:outside_recent]

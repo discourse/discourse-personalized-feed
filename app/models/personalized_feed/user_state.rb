@@ -33,6 +33,7 @@ module PersonalizedFeed
       return unless inventory_expires_at && inventory_expires_at > Time.current
       {
         candidates: candidates.map(&:deep_symbolize_keys),
+        profile: profile_rows,
         model:,
         prepared_at: prepared_at.to_i,
         preparation_needed:,

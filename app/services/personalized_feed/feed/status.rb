@@ -7,14 +7,9 @@ module PersonalizedFeed
         model = Retrieval.model_key
         inventory = Prepare.inventory(user, model:)
         ready = false
-        if inventory && inventory[:candidates].present?
+        if inventory
           scope = TopicQuery.new(user).personalized_eligible_topics
-          evidence = Evidence.new(user, inventory[:candidates], scope:)
-          positive_ids =
-            evidence
-              .candidates(inventory[:candidates])
-              .filter_map { |id, candidate| id if candidate[:score].positive? }
-          ready = positive_ids.present? && scope.where(topics: { id: positive_ids }).exists?
+          ready = Build.ready?(user, inventory, scope:)
         end
         for_list(user, inventory:, model:, ready:)
       end

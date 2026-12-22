@@ -19,6 +19,29 @@ RSpec.describe PersonalizedFeed::Feed::Metrics do
       )
       expect(described_class.summary[:users]).to eq(1)
     end
+
+    it "estimates distinct first-page and quiet topics across readers and UTC days" do
+      rows = [{ topic_id: 11, quiet: true }, { topic_id: 12, quiet: false }]
+      described_class.record(1, { visits: 1 }, rows)
+      described_class.record(2, { visits: 1 }, rows)
+      expect(Discourse.redis.ttl("pf:v5:quiet_topics:#{day.iso8601}")).to be_positive
+      freeze_time(8.days.from_now)
+      now = [{ topic_id: 11, quiet: false }, { topic_id: 13 }]
+      described_class.record(1, { visits: 1 }, now)
+
+      expect(described_class.summary).to include(
+        visits: 1,
+        users: 1,
+        distinct_first_page_topics: 2,
+        distinct_quiet_topics: 0,
+      )
+      expect(described_class.summary(period: 28)).to include(
+        visits: 3,
+        users: 2,
+        distinct_first_page_topics: 3,
+        distinct_quiet_topics: 1,
+      )
+    end
   end
 
   it "counts readers once per period and only recognizes a return on a different day within a week" do

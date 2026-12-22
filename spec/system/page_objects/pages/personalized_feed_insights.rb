@@ -29,10 +29,10 @@ module PageObjects
         page.scroll_to(find(".personalized-feed-admin__table"), align: :center)
       end
 
-      def group_reading_by_evidence
+      def group_reading_by(group)
         find(
           ".personalized-feed-admin__grouping label",
-          text: I18n.t("js.personalized_feed.admin.support"),
+          text: I18n.t("js.personalized_feed.admin.#{group}"),
         ).click
       end
 

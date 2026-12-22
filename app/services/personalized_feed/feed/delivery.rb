@@ -15,6 +15,14 @@ module PersonalizedFeed
         groups = [row.fetch(:source)]
         if position
           groups << Metrics::POSITION_GROUPS.find { |range, _| range.cover?(position) }.last
+          groups << case row[:quiet]
+          when true
+            "quiet_topics"
+          when false
+            "active_topics"
+          else
+            "unmeasured_topics"
+          end
         end
         return groups unless row[:source] == "personalized"
 
@@ -44,6 +52,7 @@ module PersonalizedFeed
           counts[:eligible_personalized_visits] = 1
         end
         counts[:first_page_topics] = rows.size
+        counts[:momentum_visits] = 1 if rows.any? { |row| !row[:quiet].nil? }
         categories = Set.new
         rows.each_with_index do |row, index|
           id = row[:topic_id]
@@ -59,7 +68,7 @@ module PersonalizedFeed
           end
         end
         counts[:first_five_categories] = categories.size
-        Metrics.record(user_id, counts.merge(Metrics.duration(:build, elapsed)))
+        Metrics.record(user_id, counts.merge(Metrics.duration(:build, elapsed)), rows)
       end
     end
   end

@@ -1,7 +1,7 @@
 /** Only the personalized list includes a recommendation explanation. */
 export type PersonalizedReason =
   | {
-      kind: "semantic" | "collaborative" | "category" | "tag";
+      kind: "semantic" | "collaborative" | "participants" | "category" | "tag";
       seed_title: string;
     }
   | { kind: "fresh" | "followed" | "popular" };

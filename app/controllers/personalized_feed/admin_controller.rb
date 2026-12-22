@@ -14,6 +14,7 @@ module PersonalizedFeed
                  health: Discourse.cache.read("pf:health"),
                  ranking_version: Feed::Build::VERSION,
                  topic_activity: Discourse.cache.read(TopicActivity.cache_key),
+                 momentum: Feed::TopicWindow.summary,
                )
     end
   end

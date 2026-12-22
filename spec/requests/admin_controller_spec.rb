@@ -16,6 +16,40 @@ RSpec.describe PersonalizedFeed::AdminController do
       expect(response.status).to eq(403)
     end
 
+    it "reports recent discussion coverage without exposing participant or topic details" do
+      sign_in(admin)
+      topics = Fabricate.times(4, :topic_with_op)
+      topics.each do |topic|
+        Fabricate(:post, topic:, user:, created_at: 5.minutes.ago)
+        Fabricate(:post, topic:, user: admin, created_at: 2.minutes.ago)
+      end
+      PersonalizedFeed::Feed::TopicWindow.request
+      job = Jobs::PersonalizedFeedMomentum.jobs.last
+      Jobs::PersonalizedFeedMomentum.new.execute(job["args"].first.symbolize_keys)
+
+      get "/admin/personalized-feed.json"
+      expect(response.status).to eq(200)
+      summary = response.parsed_body["momentum"]
+      expect(summary.keys).to contain_exactly(
+        "measured_at",
+        "errors",
+        "topics",
+        "minimum_active",
+        "sparse",
+        "active",
+        "duration_ms",
+        "timed_out",
+      )
+      expect(summary["duration_ms"]).to be_positive
+      expect(summary).to include(
+        "active" => 4,
+        "minimum_active" => 4,
+        "sparse" => false,
+        "errors" => [],
+      )
+      expect(response.body).not_to include(topics.first.title, user.username, "pf:momentum")
+    end
+
     it "reports daily counts, windowed visitors and timing bounds without user or topic data" do
       sign_in(admin)
       metrics = PersonalizedFeed::Feed::Metrics

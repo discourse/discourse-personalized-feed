@@ -1,14 +1,16 @@
 # Discourse personalized feed
 
 **For you** is a native Discourse topic list at `/personalized`. A single ranking combines
-a reader's activity with shared likes, optional existing topic embeddings, visible tags,
-categories and recent discussion activity. It works without Discourse AI. All signals stay
-on the same site. The plugin runs no inference or training.
+a reader's interests with the pace of public replies, participation in related discussions,
+shared likes, existing topic embeddings, visible tags and categories. It works without
+Discourse AI. All signals stay on the same site. No training or embedding requests run
+in the plugin.
 
-**Experimental.** Keep Latest available. In a [public archive replay](benchmarks/replay/README.md)
-the combination predicted participation better than any individual signal. Chronological
-order was stronger on both forums. The next question is whether the feed helps people
-find discussions worth reading on Discourse.
+**Experimental.** Keep Latest available. The [public archive replay](benchmarks/replay/README.md)
+tests the fallback ranking on two question-and-answer communities. The
+[mirror replay](benchmarks/replay/mirror/README.md) tests short-term discussion activity
+and personal interests together. Both use participation as a proxy. A reader pilot
+is needed to learn whether the feed helps people find discussions worth reading.
 
 ## Try it
 
@@ -25,13 +27,16 @@ find discussions worth reading on Discourse.
    interest, exclude a discussion, reset a preference or unhide a topic.
 5. As an administrator, open **Plugins → Personalized feed → Feed insights** at
    `/admin/plugins/discourse-personalized-feed/personalized-feed`. Check **Overview**,
-   **First page** and **Operations** over 7 or 28 UTC days. Read the
+   **First page** and **Operations** over 7 or 28 UTC days. Under **First page → Replies**,
+   compare reading on active discussions with reading on quieter ones. Read the
    [metrics guide](docs/metrics.md) for definitions and troubleshooting.
 
 ### What readers see
 
-The first personal recommendation leads the list. A few recent unseen discussions can
-appear between matches. When personal supply is short, discussions in watched or tracked
+The first personal recommendation leads the list. Recent unseen discussions can
+appear between matches. On busy sites an unseen personal match with no replies in
+the last hour can earn the tenth slot when the rest of the list is active. When
+personal supply is short, discussions in watched or tracked
 categories and tags and popular topics from Hot can fill the list. Each has a truthful
 reason. The report counts each kind separately.
 
@@ -46,6 +51,10 @@ site default alone.
 
 - Only public topics qualify. Recheck access to both the recommendation and its reasons,
   including ignores, mutes, tag permissions, exclusions and dismissals, on every page.
+- A feed visit requests a shared sample of recent public discussion activity. While
+  there is demand, Sidekiq can refresh it every two minutes. A missing, expired or
+  sparse sample leaves the feed using prepared matches and last-post times. No
+  extra setting, external service or per-reader job is required for this sample.
 - Preparation runs in the background. A retained pool can serve immediately while a new
   one is prepared. Refresh normally starts after one hour. Empty pools and feedback can
   refresh after five minutes. A reader picking their first interest after an empty start
@@ -63,6 +72,11 @@ site default alone.
   still needs measurement on a real community.
 
 ## Upgrading
+
+Ranking version 8 reuses the unified profile, feedback, prepared pool and daily
+diagnostics. The activity update needs no additional migration. Deploy the web and
+worker changes together and refresh any open lists from the previous ranking version.
+The following migration instructions apply to sites upgrading from older prototypes.
 
 The additive migration adds daily diagnostics and a separate checkpoint. Short-lived
 snapshots use a separate key so older workers cannot interpret new attribution data as

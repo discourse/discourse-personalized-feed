@@ -448,7 +448,7 @@ acceptance("Personalized feed", function (needs) {
     assert.dom(".personalized-feed-tune").exists();
   });
 
-  ["tag", "category"].forEach((kind) => {
+  ["tag", "category", "participants"].forEach((kind) => {
     test(`explains a ${kind} match and escapes the source discussion title`, async function (assert) {
       reasonKind = kind;
       seedTitle = "<em>About that recording</em>";

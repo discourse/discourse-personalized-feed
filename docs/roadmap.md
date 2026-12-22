@@ -2,9 +2,10 @@
 
 **Current recommendation.** Keep For you optional, alongside Latest. Start with a small
 group on a public community whose members expect the feature. The [offline evaluation](../benchmarks/replay/README.md)
-favored the combined signals over the individual inputs and favored chronological order
-over all of them for next-day participation. Public participation data says little about
-readers who seldom reply.
+favored the combined fallback signals over the individual inputs and favored chronological
+order over all of them for next-day participation. The
+[busy-site replay](../benchmarks/replay/mirror/README.md) evaluates shorter horizons
+and the shared activity sample. Both tests tell us little about readers who seldom reply.
 
 ## Staff check
 
@@ -16,6 +17,8 @@ readers who seldom reply.
    move into a private category removes both the candidate and any reason that uses it.
 3. Verify a small community with embeddings disabled. Inspect the supply of public topics
    and actual graph, tag, category and vector contributions in the [report](metrics.md).
+   On a busy site, visit the feed and verify that the shared sample appears in Operations.
+   Try an ordinary reader after a refresh and after letting demand lapse.
    Broad support from one category may say very little about individual relevance.
 4. Inspect desktop, mobile and the community's own theme. Test a populated list during
    a refresh, a lost snapshot and returning via browser history. Verify that any custom
@@ -70,13 +73,12 @@ comparison is primary before sizing the trial.
 - **Secondary checks** include returns on a later day, reads beyond the chronological
   top ten, short useful answers reported by readers, author and category concentration,
   hides and negative preferences. Track displacement of other reading across the site.
-- **Quieter discussions** can disappear even when total reading rises. Choose a
-  quiet period suited to the site's pace before the trial. At list construction,
-  mark whether each story has had any visible replies in that period. Compare the
-  share of slots given to quiet stories and the fraction of assigned readers who
-  read a previously unvisited quiet story for 30 seconds. Carry that flag through
-  attribution so a later reply cannot change the original classification. Compare
-  distinct topic counts across equal numbers of slots.
+- **Quieter discussions** can disappear even when total reading rises. The built-in
+  first-page table follows the original one-hour reply label through sustained
+  reading. Compare the share of slots given to quiet stories and check how much
+  of the list was unmeasured. Compare the estimated number of different topics over
+  similar numbers of slots. A controlled trial should also compare the fraction of
+  assigned readers who read a previously unvisited quiet story for 30 seconds.
 - **Guardrails** include unauthorized topics or explanations, empty visits, report
   completeness, list p95 and p99, queue delay, statement timeouts, retries, Redis memory,
   database write pressure and moderation reports. Disable access on any privacy failure.

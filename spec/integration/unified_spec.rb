@@ -86,4 +86,34 @@ RSpec.describe "Unified personalized recommendations" do
       collaborative_matched_seeds: 1,
     )
   end
+
+  it "includes a newly embedded discussion between preparations and rejects stale model revisions" do
+    window = PersonalizedFeed::Feed::TopicWindow
+    store_inventory(reader.id, candidates: [])
+    PersonalizedFeed::Feedback.create!(user: reader, topic: seed, affinity: 1)
+    other = Fabricate(:topic_with_op)
+    schema = DiscourseAi::Embeddings::Schema.for(Topic)
+    schema.store(other, [0, 0, 1], "unrelated")
+    [seed, semantic_only, combined, other].each do |topic|
+      Fabricate(:post, topic:, created_at: 5.minutes.ago)
+    end
+    window.request
+    job = Jobs::PersonalizedFeedMomentum.jobs.last
+    Jobs::PersonalizedFeedMomentum.new.execute(job["args"].first.symbolize_keys)
+    expect(window.summary).to include(active: 4, sparse: false, errors: [])
+    page = TopicQuery.new(reader).list_personalized.topics
+    expect(page.first.id).to eq(semantic_only.id)
+    expect(page.first.personalized_reasons).to eq([{ kind: "semantic", seed_title: seed.title }])
+    expect(page.map(&:id)).not_to include(seed.id, other.id)
+
+    definition.update!(version: definition.version + 1)
+    expect(window.summary).to be_nil
+    store_inventory(reader.id, candidates: [])
+    Discourse.redis.del(window::QUEUED)
+    window.request
+    job = Jobs::PersonalizedFeedMomentum.jobs.last
+    Jobs::PersonalizedFeedMomentum.new.execute(job["args"].first.symbolize_keys)
+    expect(window.summary).to include(active: 4, errors: [])
+    expect(TopicQuery.new(reader).list_personalized.topics).to be_empty
+  end
 end

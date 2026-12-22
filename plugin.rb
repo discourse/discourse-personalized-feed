@@ -1,6 +1,6 @@
 # frozen_string_literal: true
 # name: discourse-personalized-feed
-# about: A native topic feed using local reading activity, shared likes, and topic embeddings
+# about: A native topic feed using reading interests, recent public replies, shared likes and optional topic embeddings
 # version: 0.3.0
 # authors: Discourse
 # url: https://github.com/discourse/discourse-personalized-feed

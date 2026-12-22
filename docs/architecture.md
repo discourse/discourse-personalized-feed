@@ -46,7 +46,8 @@ reason for a personalized row, or an explanation of the non-personal source.
 | Redis | Visit order and issued rows | Three compressed rankings of up to 300 rows each with separate mutable metadata | 30 minutes per list |
 | Redis | Recent opens awaiting a read | 32 topics | 30 minutes from each open |
 | Redis | Shared supply counts and per-topic neighbor caches | Per site and per retrieval key | One hour, five minutes for empty searches and supply timeouts |
-| Redis | Counters and distinct-reader estimates | Daily, per site | 30 days |
+| Redis | Public activity, centered similarity and participant overlap per site | Up to 128 activity scores and 2,000 rows of 128 pairs per generation | Five minutes from measurement, refreshed at most every two minutes |
+| Redis | Counters and distinct reader and topic estimates | Daily, per site | 30 days |
 
 Reader visits do not extend the durable pool or profile expiry. Read paths enforce
 expiry even before the hourly cleanup clears a pool or retires an expired record.
@@ -103,10 +104,40 @@ group's access blocks the service. It does not immediately erase saved preferenc
   If a new reader's first completed job had neither profile nor results, a new positive
   choice can retire that empty result immediately, once per five minutes.
 
+## Shared discussion activity
+
+Opening a new feed list signals demand for 15 minutes. The request and the
+minute dispatcher can each enqueue `Jobs::PersonalizedFeedMomentum`. A site-wide
+two-minute token coalesces both sources. Stale jobs exit before querying or publishing.
+The worker rechecks demand, the token, site enablement, exclusions and retrieval
+model before switching generations. It never receives a reader ID.
+
+The [worker queries](../app/services/personalized_feed/feed/discussion_activity.rb)
+measure the most recently active public topics. A regular reply must be visible,
+undeleted and from a positive user ID. The first post, staff whispers and other
+post types are excluded. Shared participation requires at least two distinct
+respondents. The calculation uses user IDs only in SQL. A shared cache holds
+topic IDs and aggregate numbers. The browser gets no lists of participants or
+scores. Access to both ends of each comparison is checked against the reader's
+current eligible scope. Like other cached evidence, aggregate values can reflect
+edits or removals until the next refresh or expiry.
+
+Each expensive statement gets a two-second timeout. A failed pair query leaves
+the other signals usable. A timeout measuring activity leaves the previous sample
+to expire on its original schedule. Sparse samples skip both pair queries.
+Generation-specific Redis hashes keep a reader from combining one sample's
+column order with another's scores. Missing rows contribute no new evidence.
+The admin endpoint exposes only aggregate coverage, timing and failure information.
+
 ## Serving and pagination
 
-`Build` reads the current pool, requests preparation if due, and resolves the reader's
-read state and valid evidence in bulk. `Ranker` produces a deterministic order.
+`Build` reads the current pool and requests preparation if due. When a current
+sample is available, it reselects up to twelve eligible interests from the retained
+profile and explicit choices and reads their aggregate rows in one Redis request.
+This can surface a new match even when the durable pool is empty. Status and pending
+visit resolution include these matches. A reader awaiting their first preparation
+still sees the ordinary waiting state. `Build` resolves read state and valid evidence
+in bulk. `Ranker` produces a deterministic order.
 No Hot score boosts a personal match. A short personal pool can receive up to 100
 additional rows. Start from at most 400 public Hot results and, if the member follows
 categories or tags, the latest 300 public topics active within 30 days. Apply reader
