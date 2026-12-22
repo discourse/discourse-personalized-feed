@@ -30,6 +30,12 @@ module PersonalizedFeed::Probe
                     "graph"
                   when /WITH candidates AS .*ai_topics_embeddings/
                     "vectors"
+                  when /WITH vectors AS MATERIALIZED/
+                    "activity_vectors"
+                  when /WITH edges AS MATERIALIZED/
+                    "activity_participants"
+                  when /WITH replies AS MATERIALIZED/
+                    "activity_pace"
                   when /topic_hot_scores/
                     "hot"
                   when /COUNT\(\*\) FILTER/

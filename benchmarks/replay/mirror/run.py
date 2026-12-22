@@ -15,6 +15,7 @@ import numpy as np
 from experiment import MODELS, activity, design, fit, order
 from measures import Coverage, Evaluation, K
 from neighbors import Branch, branch_input, distances
+from serving import window
 from timeline import DAY, HOUR, Timeline, midnight
 
 
@@ -86,14 +87,20 @@ def alternatives(t, examples, hot, cosine, weights):
     return picks, Coverage.bands(t, velocity)
 
 
-def evaluate(data, start, days, hours, cosine, hamming, weights, workers):
+def evaluate(
+    data, start, days, hours, cosine, hamming, weights, workers, serving=False
+):
     result = Evaluation()
     coverage = Coverage()
     queue = deque()
 
     def consume():
         now, examples, counts, picks, bands, future = queue.popleft()
-        picks["branch"] = future.result()
+        orders = future.result()
+        if serving:
+            picks["branch"], picks["ruby"] = orders[:, 0], orders[:, 1]
+        else:
+            picks["branch"] = orders
         result.add(now, examples, counts, picks)
         coverage.add(examples, picks, bands)
 
@@ -110,7 +117,14 @@ def evaluate(data, start, days, hours, cosine, hamming, weights, workers):
             if len(queue) == workers:
                 consume()
             hot = t.sorted_by(t.hot())
-            payload = branch_input(t, examples, hot, cosine, hamming)
+            payload = branch_input(
+                t,
+                examples,
+                hot,
+                cosine,
+                hamming,
+                window(t, cosine) if serving else None,
+            )
             future = pool.submit(children[i % workers].rank, payload)
             picks, bands = alternatives(t, examples, hot, cosine, weights)
             queue.append((t.now, examples, counts, picks, bands, future))
@@ -121,7 +135,10 @@ def evaluate(data, start, days, hours, cosine, hamming, weights, workers):
                 )
         while queue:
             consume()
-    return {**result.report(), "coverage": coverage.report()}
+    return {
+        **result.report("ruby" if serving else "personal"),
+        "coverage": coverage.report(),
+    }
 
 
 def main():
@@ -136,6 +153,11 @@ def main():
         "--hours", type=int, nargs="+", choices=[1, 3, 24], default=[3, 24, 1]
     )
     parser.add_argument("--workers", type=int, choices=range(1, 5), default=3)
+    parser.add_argument(
+        "--serving",
+        action="store_true",
+        help="Compare the Ruby serving code with the historical branch and fitted prototype",
+    )
     args = parser.parse_args()
     os.umask(0o077)
     fit_start = midnight(args.fit_start)
@@ -161,7 +183,15 @@ def main():
         }
         for hours in args.hours:
             report["hours"][str(hours)] = evaluate(
-                data, start, args.days, hours, cosine, hamming, weights, args.workers
+                data,
+                start,
+                args.days,
+                hours,
+                cosine,
+                hamming,
+                weights,
+                args.workers,
+                args.serving,
             )
     with args.output.open("x") as out:
         json.dump(report, out, indent=2, allow_nan=False)

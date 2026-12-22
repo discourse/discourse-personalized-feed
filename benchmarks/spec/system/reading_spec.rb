@@ -8,12 +8,15 @@ RSpec.describe PersonalizedFeed::Activity::RecordReading do
   fab!(:seed) { Fabricate(:topic_with_op, category:) }
   fab!(:topic) { Fabricate(:topic_with_op, category:, title: "How to record vocals at home") }
 
-  it "tracks an actual first view, open and sustained read through the core timing client" do
+  before do
     SiteSetting.personalized_feed_enabled = true
     SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:trust_level_0].to_s
     SiteSetting.ai_embeddings_enabled = false if SiteSetting.respond_to?(:ai_embeddings_enabled=)
     PersonalizedFeed::State.enable_processing(reader)
     PersonalizedFeed::Feedback.create!(user: reader, topic: seed, affinity: 1)
+  end
+
+  def read_recommendation(expected)
     PersonalizedFeed::Feed::Prepare.call(reader)
     sign_in(reader)
 
@@ -39,10 +42,38 @@ RSpec.describe PersonalizedFeed::Activity::RecordReading do
       expect(PostTiming.where(user: reader, topic:).sum(:msecs)).to be >= 30_000
       expect(metrics.summary).to include(
         personalized_reads: 1,
-        category_topics_reads: 1,
         positions_1_5_reads: 1,
         discovery_reads: 1,
+        **expected,
       )
     end
+  end
+
+  it "tracks a category match through the core timing client without a shared sample" do
+    read_recommendation(category_topics_reads: 1, unmeasured_topics_reads: 1)
+  end
+
+  it "attributes an actual quiet read to shared participation across categories" do
+    topic.update!(category: Fabricate(:category))
+    people = Fabricate.times(2, :user)
+    people.each do |user|
+      Fabricate(:post, user:, topic: seed, created_at: 5.minutes.ago)
+      Fabricate(:post, user:, topic:, created_at: 2.hours.ago)
+    end
+    Fabricate
+      .times(3, :topic_with_op)
+      .each do |active|
+        Fabricate(:post, user: people.first, topic: active, created_at: 5.minutes.ago)
+      end
+    window = PersonalizedFeed::Feed::TopicWindow
+    window.request
+    window.new.refresh(Discourse.redis.get(window::QUEUED))
+    expect(window.summary).to include(active: 4, errors: [])
+    read_recommendation(
+      participants_topics_reads: 1,
+      quiet_topics_reads: 1,
+      active_topics_reads: 0,
+      distinct_quiet_topics: 1,
+    )
   end
 end

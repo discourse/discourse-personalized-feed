@@ -102,6 +102,54 @@ module PersonalizedFeed::GeneratedForum
       puts "PF_PLAN #{name} #{root.slice("Planning Time", "Execution Time").merge(indexes:).to_json}"
     end
   end
+
+  def measure_active_discussions(reader, replies)
+    DB.exec(<<~SQL, limit: PersonalizedFeed::Feed::Momentum::BACKGROUND)
+      CREATE TEMP TABLE pf_busy ON COMMIT DROP AS
+      SELECT topic_id, i, activity,
+             ROW_NUMBER() OVER (ORDER BY (i <= 12) DESC, activity DESC, i) AS position
+      FROM pf_fixture ORDER BY position LIMIT :limit
+    SQL
+    DB.exec(<<~SQL, replies:, now: Time.current)
+      INSERT INTO posts (
+        topic_id, user_id, post_number, raw, cooked, created_at, updated_at, last_version_at
+      )
+      SELECT topic_id, 100000 + (i * 17 + n * 3) % 5000, n + 1, 'Reply', '<p>Reply</p>',
+             GREATEST(activity, :now::timestamp - (position * 15 + 2 * (:replies - n)) * INTERVAL '1 second'),
+             CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+      FROM pf_busy CROSS JOIN generate_series(1, :replies) n
+    SQL
+    DB.exec(<<~SQL, replies:, now: Time.current)
+      UPDATE topics SET
+        posts_count = :replies + 1, highest_post_number = :replies + 1,
+        highest_staff_post_number = :replies + 1,
+        last_posted_at = GREATEST(activity, :now::timestamp - position * INTERVAL '15 seconds')
+      FROM pf_busy WHERE topics.id = pf_busy.topic_id
+    SQL
+    DB.exec("ANALYZE posts, topics")
+    window = PersonalizedFeed::Feed::TopicWindow
+    expect(window.summary).to be_nil
+    probe("scale_latest_replies") { TopicQuery.new(reader).list_latest }
+    baseline = probe("scale_personal_replies") { TopicQuery.new(reader).list_personalized }
+    expect(baseline[:max_writes]).to eq(0)
+    expect(PersonalizedFeed::Feed::Metrics.summary[:momentum_visits]).to eq(0)
+    refresh = ->(_index) do
+      Discourse.redis.del(window::QUEUED)
+      window.request
+    end
+    probe("shared_activity", samples: 5, setup: refresh) do
+      job = Jobs::PersonalizedFeedMomentum.jobs.last
+      Jobs::PersonalizedFeedMomentum.new.execute(job["args"].first.symbolize_keys)
+    end
+    expect(window.summary).to include(active: PersonalizedFeed::Feed::Momentum::POOL, errors: [])
+    key = window.current(PersonalizedFeed::Feed::Retrieval.model_key).fetch(:matrix)
+    bytes =
+      Discourse.redis.without_namespace.call("MEMORY", "USAGE", Discourse.redis.namespace_key(key))
+    puts "PF_ACTIVITY #{window.summary.merge(replies_per_topic: replies, matrix_bytes: bytes).to_json}"
+    page = probe("scale_personal_activity") { TopicQuery.new(reader).list_personalized }
+    expect(page[:max_writes]).to eq(0)
+    expect(PersonalizedFeed::Feed::Metrics.summary[:momentum_visits]).to eq(page[:samples])
+  end
 end
 
 RSpec.describe PersonalizedFeed::Feed::Prepare, ".call" do
@@ -178,6 +226,9 @@ RSpec.describe PersonalizedFeed::Feed::Prepare, ".call" do
     probe("scale_latest") { TopicQuery.new(reader).list_latest }
     probe("scale_personal") { TopicQuery.new(reader).list_personalized }
     probe("scale_new") { TopicQuery.new(newcomer).list_personalized }
+    if ENV["PF_REPLIES"]
+      measure_active_discussions(reader, Integer(ENV.fetch("PF_REPLIES")).clamp(10, 200))
+    end
     report_storage(reader)
     expect(PersonalizedFeed::Feed::Metrics.summary[:fill_timeouts]).to eq(0)
   end

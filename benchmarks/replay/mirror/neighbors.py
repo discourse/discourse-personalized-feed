@@ -68,7 +68,17 @@ def neighbors(timeline, examples, cosine, hamming):
     return results
 
 
-def branch_input(timeline, examples, hot, cosine, hamming):
+def branch_input(
+    timeline,
+    examples,
+    hot,
+    cosine,
+    hamming,
+    activity_window=None,
+    *,
+    inventory=None,
+    control="branch",
+):
     pool = np.column_stack(
         (
             timeline.recent,
@@ -76,11 +86,22 @@ def branch_input(timeline, examples, hot, cosine, hamming):
             timeline.stories[timeline.recent, 0],
         )
     )
-    matches = neighbors(timeline, examples, cosine, hamming)
+    matches = (
+        inventory
+        if inventory is not None
+        else neighbors(timeline, examples, cosine, hamming)
+    )
     profiles = [(seeds, sorted(seen)) for _, seeds, seen, _ in examples]
     return (
         json.dumps(
-            (pool.tolist(), matches, profiles, hot[:400].tolist()),
+            (
+                pool.tolist(),
+                matches,
+                profiles,
+                hot[:400].tolist(),
+                activity_window,
+                control,
+            ),
             separators=(",", ":"),
         )
         + "\n"

@@ -2,8 +2,10 @@
 
 Can a feed predict a contributor's first comment in a discussion that is already
 available? This benchmark compares the plugin with last activity, Hot, recent
-participation and a fitted ranking. The fitted coefficients live only in the local
-report. Discourse never loads them.
+participation and a fitted ranking. Discourse uses fixed, rounded starting coefficients
+in the [Ruby scorer](../../../app/services/personalized_feed/feed/momentum.rb).
+The replay refits the statistical comparisons offline. Neither the fixture nor the
+fitted report is read by Discourse.
 
 ## Run locally
 
@@ -35,7 +37,9 @@ export PYTHONDONTWRITEBYTECODE=1
 venv/bin/python "$scripts/test_mirror.py"
 venv/bin/python "$scripts/extract.py" "$DUMP" events.npz --category "$CATEGORY"
 venv/bin/python "$scripts/run.py" events.npz results.json \
-  --fit-start 2026-10-01 --fit-days 14 --start 2026-11-05 --days 28
+  --fit-start 2026-10-01 --fit-days 14 --start 2026-11-05 --days 28 --serving
+venv/bin/python "$scripts/serving_checks.py" events.npz \
+  --start 2026-11-05 --days 28 > serving-checks.json
 venv/bin/python "$scripts/freshness.py" events.npz results.json > freshness.json
 venv/bin/python "$scripts/quiet.py" events.npz results.json \
   --start 2026-12-04 --days 7 > quiet.json
@@ -45,7 +49,9 @@ The Ruby subprocess expects the plugin under `plugins/discourse-personalized-fee
 in core. It runs the actual [fusion and ranking code](../../../docs/unified-ranking.md)
 without booting Rails. `--workers 1` reduces CPU use. `--hours 3` runs only the main
 evaluation. The default also checks 1 and 24 hours using the same fitted coefficients.
-Use the same fixture throughout. The only reports are aggregate JSON.
+Use `--serving` for ranking version 8. Omitting it reproduces the older comparison
+using the prototype as reference. Use the same fixture throughout. The only reports
+are aggregate JSON.
 
 ## What the clock means
 
@@ -82,7 +88,8 @@ reproduces a discovery list. The served plugin can also show continuations.
 | `hot` | Core's zero-like Hot formula. Distinct authors in the previous week minus one, divided by the age in hours of the first such post plus two raised to 1.2. Recalculate every cutoff without the scheduled job's batch limits. |
 | `velocity` | Distinct commenters during the preceding hour. |
 | `decay` | One contribution per commenter in 24 hours, weighted by `exp(-minutes / 15)` since their latest reply. |
-| `branch` | The plugin's ranking with site embeddings, recent category matches, exploration and Hot fill. The simulator finds exact nearest sign vectors and reranks by cosine. The server uses an approximate HNSW index. No feedback, repeat exposures, simulated reads or collaborative likes are invented. |
+| `branch` | The ranking before the activity update with site embeddings, recent category matches, exploration and Hot fill. The simulator finds exact nearest sign vectors and reranks by cosine. The server uses an approximate HNSW index. No feedback, repeat exposures, simulated reads or collaborative likes are invented. |
+| `ruby` | The current serving score and placement rules using time-filtered replicas of the shared worker inputs. Requires `--serving`. |
 | `pace` | Fitted activity features with no personal affinity. Prior participation still removes stories. |
 | `pace_vectors` | Activity plus similarity to past interests. |
 | `pace_replies` | Activity plus overlap between contributors to a story and contributors to past interests. |
@@ -90,6 +97,33 @@ reproduces a discovery list. The served plugin can also show continuations.
 | `swapped` | Same combined coefficients with an alternate profile from the same cutoff and seed count. Preserve the real contributor's exclusions. A singleton group retains its profile. This is a diagnostic control. |
 
 ## How the experiment works
+
+The serving test uses [a bounded reconstruction](serving.py) of the public activity
+window and [the production Ruby methods](branch.rb) for the score, evidence merge,
+diversity and quiet slot. Restrict both background inputs to up to 2,000 recently
+active stories in 30 days. Use up to 1,500 visible replies per story, two supporting
+respondents per pair, at most 256 discussions per respondent in the overlap query
+and signed 16-bit values at 0.0001 precision. Recompute eligible profiles at each
+cutoff. Unlike the full-history fitted comparison, this code uses fixed weights,
+retains relevance from the prepared pool, caps extreme scores and adjusts placement.
+The implementation assumes equal treatment of all surviving public mirror stories.
+It does not simulate Sidekiq, the database planner, visitor mutes, continuing threads
+or the read-state and feedback history of an actual reader.
+
+The separate [serving checks](serving_checks.py) use three-hour intervals, reuse the
+same Ruby code and keep prior participation exclusions current in every comparison.
+They use only the fixture and specified dates. Check that the `ruby` scores reproduce
+the matching `run.py --serving` scores before interpreting the differences.
+
+| Check | What changes |
+| --- | --- |
+| `profile_60m_window_0m`, `2m`, `4m` | Delay interest selection and prepared neighbors by an hour. Use activity and pair values from zero, two or four minutes earlier. A profile with no history falls back to Hot. |
+| `expired_60m` | Also delay activity and pair values by an hour to test the cost of an hourly schedule. A real five-minute expiry prevents this case. |
+| `no_vectors` | Remove vector neighbors and centered similarity. Public replies and the mirror's category remain. |
+| `exchanged` | Exchange whole interest profiles among contributors at the same cutoff with the same seed count. Keep individual exclusions. This is a diagnostic, not a randomized online experiment. |
+| `no_slot` | Hide the quiet flag after scoring. Verify that positions one through nine match and count changed tenth slots. Compare both hit rate and quiet targets recovered. |
+
+### Fitted comparisons
 
 The [experiment](experiment.py) estimates one conditional logit score per eligible
 story in the 128 most recently active discussions. Features measure last-post and
@@ -119,7 +153,8 @@ do not estimate absolute probabilities of engagement.
   `reader_ndcg` give each contributor equal weight.
 - `extra_hits` and `displaced_hits` count individual targets gained and lost against
   the chronological ten. `gained_windows` and `lost_windows` count changes to binary
-  success. `personal_minus` always subtracts the named comparator from `personal`.
+  success. `personal_minus` subtracts the named comparator from `personal`.
+  `ruby_minus` uses the current Ruby ranking as the reference.
 - Each horizon's `coverage` counts all first-comment targets (`labels`), simulated
   recommendation slots (`exposure`) and targets found (`recovered`). The first
   `activity` bin counts quiet stories. The rest group stories by 1–4, 5–19 or 20+

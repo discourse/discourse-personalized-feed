@@ -197,7 +197,7 @@ def retrieve(
     return neighbors
 
 
-def replay(year, questions, titles, tags, events):
+def days(year, questions, titles, tags, events):
     if not Path("titles.npz").is_file():
         embed(titles)
     with np.load("titles.npz") as data:
@@ -291,11 +291,12 @@ def replay(year, questions, titles, tags, events):
             [t, cutoff - activity[t], authors.setdefault(questions[t][1], len(authors))]
             for t in recent
         ]
-        print(json.dumps([pool, neighbors, examples], separators=(",", ":")))
+        yield cutoff, pool, neighbors, examples, vector_idx, vectors
     print(f"{year}: {dict(counts)}, {len(readers)} readers", file=sys.stderr)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("year", type=int)
-    replay(parser.parse_args().year, *inputs())
+    for _, pool, neighbors, examples, _, _ in days(parser.parse_args().year, *inputs()):
+        print(json.dumps([pool, neighbors, examples], separators=(",", ":")))

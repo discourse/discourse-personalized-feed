@@ -1,6 +1,8 @@
 """Synthetic checks for the offline replay. No backup, credentials or site needed."""
 
+import base64
 import gzip
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,6 +14,15 @@ from extract import ACTIVITY, CATALOG, catalog, extract
 from measures import DISCOUNT, Coverage, Evaluation, metrics
 from neighbors import Branch, branch_input, distances, neighbors
 from quiet import quiet_orders
+from serving import (
+    MAX_DISCUSSIONS,
+    MISSING,
+    REPLY_LIMIT,
+    participation,
+    recent_replies,
+    window,
+)
+from serving_checks import inputs
 from timeline import DAY, HOUR, Timeline, midnight, profile
 
 NOW = midnight("2026-08-01")
@@ -154,6 +165,129 @@ def scenario():
     t.advance(NOW)
     vectors = np.random.default_rng(43).normal(size=(270, 8)).astype(np.float32)
     return t, vectors, [(2, [(0.25, 0)], {0}, [3]), (4, [(0.5, 2)], {2}, [12])]
+
+
+class ServingTest(unittest.TestCase):
+    def test_delayed_inputs_keep_current_exclusions_but_cannot_use_late_signals(self):
+        t, vectors, examples = scenario()
+        events = np.array(
+            [[i, 2, NOW - 300, NOW - 180] for i in range(5)]
+            + [[7, 2, NOW - 2 * HOUR, NOW - 2 * HOUR], [8, 4, NOW - 90, NOW + 1]]
+        )
+        t = Timeline(t.stories, events, t.encoded)
+        t.advance(NOW)
+        cosine, hamming = distances(vectors)
+
+        def payloads(xs):
+            delayed = Timeline(t.stories, events, t.encoded)
+            return {
+                name: json.loads(data)
+                for name, data in inputs(
+                    t, delayed, xs, t.sorted_by(t.hot()), cosine, hamming
+                )
+            }
+
+        checks = payloads(examples)
+        self.assertEqual(
+            checks, payloads([(u, s, seen, [77]) for u, s, seen, _ in examples])
+        )
+        for name in ("expired_60m", "profile_60m_window_4m", "profile_60m_window_2m"):
+            _, inventory, readers, _, sample, _ = checks[name]
+            self.assertEqual(list(inventory), ["7"])
+            self.assertEqual(readers[0][0][0][1], 7)
+            self.assertEqual(readers[1][0], [])
+            self.assertEqual([seen for _, seen in readers], [[0], [2]])
+            self.assertEqual(bool(sample[0]), name.endswith("_2m"))
+        self.assertTrue(
+            all(set(row) == {"category"} for row in checks["no_vectors"][1].values())
+        )
+        self.assertEqual(checks["exchanged"][2][0], [[[0.5, 2]], [0]])
+
+    def test_recent_replies_are_bounded_per_topic_and_exclude_future_imports(self):
+        t, _, _ = scenario()
+        rows = [[0, 2, NOW - i, NOW - i] for i in range(1, REPLY_LIMIT + 3)] + [
+            [1, 2, NOW - DAY, NOW - DAY],
+            [0, 2, NOW - 1, NOW],
+            [2, 2, NOW - 1, NOW - 1],
+        ]
+        t = Timeline(t.stories, np.asarray(rows), t.encoded)
+        t.advance(NOW)
+        posts = recent_replies(t, np.array([0, 1]))
+        self.assertEqual(len(posts), REPLY_LIMIT + 1)
+        self.assertEqual(posts[0, 0], 1)
+        self.assertEqual(posts[1, 2], NOW - REPLY_LIMIT)
+        self.assertTrue(np.all(posts[:, 3] < NOW))
+
+    def test_support_needs_two_distinct_people_and_excludes_ubiquitous_accounts(self):
+        t, _, _ = scenario()
+        rows = [[i, 2] for i in range(MAX_DISCUSSIONS + 1)]
+        rows += [[0, 3], [1, 3], [1, 3], [0, 4], [2, 4], [2, 3]]
+        activity = participation(
+            t, np.arange(len(t.stories)), np.array([0]), np.array(rows)
+        )
+        self.assertEqual(activity[0, 0], 0)
+        self.assertEqual(activity[1, 0], 0)
+        self.assertAlmostEqual(activity[2, 0], (1 / np.sqrt(3) + 1 / np.sqrt(2)) / 13)
+
+    def test_serving_uses_the_same_eligible_history_without_seeing_labels(self):
+        t, vectors, examples = scenario()
+        cosine, hamming = distances(vectors)
+        self.assertEqual(window(t, cosine), ([], []))
+        events = np.array(
+            [[i, user, NOW - 30, NOW - 5] for i in range(5) for user in (7, 8)]
+            + [[1, 5, NOW - 5, NOW], [7, 3, NOW - 2 * HOUR, NOW - 1]]
+        )
+        t = Timeline(t.stories, events, t.encoded)
+        t.advance(NOW)
+        measurement = window(t, cosine)
+        rows, packed = measurement
+        positions = {topic: i for i, (topic, _, _) in enumerate(rows)}
+        self.assertNotIn(6, positions)
+        self.assertTrue(rows[positions[7]][1])
+        self.assertEqual(rows[positions[1]][2]["breadth"], 2)
+        values = np.frombuffer(base64.b64decode(dict(packed)[0]), dtype="<i2").reshape(
+            -1, 2
+        )
+        self.assertEqual(values[positions[0]].tolist(), [MISSING, 0])
+        self.assertEqual(values[positions[8], 0], MISSING)
+        self.assertGreater(values[positions[1], 1], 0)
+        _, no_vectors = window(t, None)
+        without = np.frombuffer(
+            base64.b64decode(dict(no_vectors)[0]), dtype="<i2"
+        ).reshape(-1, 2)
+        self.assertTrue(np.all(without[:, 0] == MISSING))
+        np.testing.assert_array_equal(values[:, 1], without[:, 1])
+
+        def request(xs):
+            return branch_input(
+                t, xs, t.sorted_by(t.hot()), cosine, hamming, measurement
+            )
+
+        payload = request(examples)
+        self.assertEqual(
+            payload, request([(u, s, seen, [9]) for u, s, seen, _ in examples])
+        )
+        branch = Branch()
+        self.addCleanup(branch.close)
+        orders = branch.rank(payload)
+        self.assertEqual(orders.shape, (2, 2, 10))
+        comparison = branch.rank(
+            branch_input(
+                t,
+                examples,
+                t.sorted_by(t.hot()),
+                cosine,
+                hamming,
+                measurement,
+                control="no_slot",
+            )
+        )
+        np.testing.assert_array_equal(comparison[:, 1], orders[:, 1])
+        np.testing.assert_array_equal(comparison[:, 0, :9], comparison[:, 1, :9])
+        for choices, (_, _, seen, _) in zip(orders[:, 1], examples):
+            self.assertEqual(len(set(choices)), 10)
+            self.assertTrue(seen.isdisjoint(choices))
+            self.assertNotIn(6, choices)
 
 
 class RankingTest(unittest.TestCase):

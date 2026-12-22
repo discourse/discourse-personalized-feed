@@ -8,6 +8,33 @@ The separate [Hacker News mirror replay](mirror/README.md) accounts for import d
 compares the branch with Hot and reply activity, and tests how long interests and
 story activity can be cached independently.
 
+## Checking ranking version 8 on the same forums
+
+The [transfer check](transfer.py) applies the fixed Ruby ranking to the same 2023
+cutoffs, without fitting any parameters here. Its previous plugin and chronological
+controls reproduced the original hit, recall and nDCG results below. The new activity
+score engages when at least four of the 128 sampled discussions have recent replies.
+Every top ten on a sparse day had to match the previous plugin exactly.
+
+| Forum and activity definition | Active cutoffs with cases | Changed lists / reader-days | Previous hit@10 | Version 8 hit@10 | Chronological hit@10 | Version 8 nDCG@10 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Music, answers | 1 / 353 | 1 / 1,830 | 81.64% | 81.64% | 83.06% | 0.5387 |
+| Home Improvement, answers | 29 / 365 | 505 / 5,702 | 58.77% | 59.01% | 62.15% | 0.3010 |
+| Music, answers and comments | 11 / 354 | 50 / 1,875 | 76.96% | 76.75% | 78.51% | 0.4801 |
+| Home Improvement, answers and comments | 285 / 365 | 4,566 / 5,738 | 54.22% | 59.31% | 56.81% | 0.3083 |
+
+The first two rows preserve the original protocol. Only answers update a question's
+activity after publication. At the midnight UTC cutoffs, neither community approached
+the sustained participation needed for full weight. Chronological order still won.
+
+The second pair asks what happens when comments also count as replies, as they might
+in a Discourse import. Comments then update both the last activity time and the
+participant counts. The eligible catalog, profiles selected for evaluation, retrieval
+and chronological baseline can all change. Compare within each row. On Home Improvement
+this variant gained 2.49 percentage points over chronology (95% paired interval by
+day +1.22 to +3.72). Music still favored chronology. This sensitivity check uses
+an already studied year. Neither comparison estimates a reader benefit.
+
 ## Results
 
 2022 was the development period. An early Music variant relying mostly on relevance with
@@ -135,6 +162,9 @@ curl -fL "$model/onnx/model.onnx" -o model.onnx
 export TOKENIZERS_PARALLELISM=false VECLIB_MAXIMUM_THREADS=3
 .venv/bin/python "$scripts/build.py" 2022 > 2022.jsonl
 .venv/bin/python "$scripts/build.py" 2023 > 2023.jsonl
+# Reuse the same inputs and title vectors for both ranking-version checks.
+PYTHONPATH="$scripts/mirror" .venv/bin/python "$scripts/transfer.py" 2023 > answers.json
+PYTHONPATH="$scripts/mirror" .venv/bin/python "$scripts/transfer.py" 2023 --comments > comments.json
 cd "$core"
 bundle exec ruby "$scripts/rank.rb" --sensitivity "$scratch/2022.jsonl"
 bundle exec ruby "$scripts/rank.rb" "$scratch/2023.jsonl"

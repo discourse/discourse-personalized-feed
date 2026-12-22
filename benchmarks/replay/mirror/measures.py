@@ -160,10 +160,10 @@ class Evaluation:
         self.profiles.extend((u, now // DAY, len(s)) for u, s, _, _ in examples)
         self.observations.append(metrics(orders, [x[3] for x in examples]))
 
-    def report(self):
+    def report(self, reference="personal"):
         users, days, histories = np.array(self.profiles).T
         scores = np.concatenate(self.observations)
-        idx = self.names.index("personal")
+        idx = self.names.index(reference)
         paired = scores[:, idx : idx + 1, :2] - scores[:, :, :2]
         by_reader = bootstrap(paired, users)
         by_day = bootstrap(paired, days)
@@ -219,5 +219,5 @@ class Evaluation:
             "cutoffs": len(self.observations),
             "days": int(np.unique(days).size),
             "cohorts": cohorts,
-            "personal_minus": comparisons,
+            f"{reference}_minus": comparisons,
         }
