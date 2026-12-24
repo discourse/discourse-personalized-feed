@@ -96,6 +96,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     expect(PersonalizedFeed::UserState.find_by(user_id: user.id)&.inventory).to be_nil
     expect(PersonalizedFeed::UserState.find_by(user_id: user.id)&.profile.presence).to be_nil
   end
+
   it "fences publication after worker lease loss without releasing another owner's lock" do
     PersonalizedFeed::State.enable_processing(user)
     PersonalizedFeed::Activity::RecordReading.call(
