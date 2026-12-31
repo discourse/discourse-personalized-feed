@@ -87,6 +87,37 @@ RSpec.describe "Unified personalized recommendations" do
     )
   end
 
+  it "keeps similarities aligned with activity and participant overlap across missing vectors" do
+    other = Fabricate(:topic_with_op)
+    schema = DiscourseAi::Embeddings::Schema.for(Topic)
+    # The two vertical vectors cancel, leaving a center of [0.5, 0, 0].
+    schema.store(combined, [0, 1, 0], "vertical")
+    schema.store(other, [0, -1, 0], "opposite")
+    participants = Fabricate.times(2, :user)
+    [combined, likes_only, seed, semantic_only, other].each_with_index do |topic, index|
+      posted_at = (index + 1).minutes.ago
+      authors = [seed, semantic_only].include?(topic) ? participants : [Fabricate(:user)]
+      authors.each { |author| Fabricate(:post, topic:, user: author, created_at: posted_at) }
+      topic.update!(last_posted_at: posted_at)
+    end
+
+    window = PersonalizedFeed::Feed::TopicWindow
+    window.request
+    job = Jobs::PersonalizedFeedMomentum.jobs.last
+    Jobs::PersonalizedFeedMomentum.new.execute(job["args"].first.symbolize_keys)
+
+    data = window.current(PersonalizedFeed::Feed::Retrieval.model_key)
+    packed = Discourse.redis.hget(data.fetch(:matrix), seed.id)
+    pairs = PersonalizedFeed::Feed::Momentum.unpack(packed)
+    expect(data[:activity].keys.zip(pairs).to_h).to include(
+      combined.id => [0.0, 0.0],
+      likes_only.id => [nil, 0.0],
+      seed.id => [nil, 0.0],
+      semantic_only.id => [0.5, a_value > 0],
+      other.id => [0.0, 0.0],
+    )
+  end
+
   it "includes a newly embedded discussion between preparations and rejects stale model revisions" do
     window = PersonalizedFeed::Feed::TopicWindow
     store_inventory(reader.id, candidates: [])

@@ -104,21 +104,29 @@ module PersonalizedFeed
           Discourse.redis.get(QUEUED) == token && Discourse.redis.exists?(WANTED)
       end
 
-      # Two signed shorts per pair. Reserve one value for a missing vector,
-      # since a measured similarity of zero still contributes to the mean.
       def collect(kind)
         rows = TopicActivity.with_timeout { yield }
-        offset = kind == :similarity ? 0 : 1
         rows.each do |row|
-          value = row.value.to_f
-          next unless value.finite?
-          scores = @matrix[row.seed_id] ||= [Momentum::MISSING, 0] * @columns.size
-          index = 2 * @columns.fetch(row.topic_id) + offset
-          scores[index] = (value.clamp(-2.0, 2.0) * Momentum::SCALE).round
+          if kind == :similarity
+            row.similarities.each_with_index do |value, column|
+              store_score(row.seed_id, 2 * column, value) if value
+            end
+          else
+            store_score(row.seed_id, 2 * @columns.fetch(row.topic_id) + 1, row.value)
+          end
         end
       rescue ActiveRecord::StatementInvalid, PG::Error => error
         @errors << kind
         Discourse.warn_exception(error, message: "Personalized feed: #{kind} unavailable")
+      end
+
+      # Two signed shorts per pair. A measured zero still contributes to the
+      # similarity mean, so only missing vectors keep the sentinel.
+      def store_score(seed_id, index, value)
+        value = value.to_f
+        return unless value.finite?
+        scores = @matrix[seed_id] ||= [Momentum::MISSING, 0] * @columns.size
+        scores[index] = (value.clamp(-2.0, 2.0) * Momentum::SCALE).round
       end
 
       def publish_matrix(background_ids)

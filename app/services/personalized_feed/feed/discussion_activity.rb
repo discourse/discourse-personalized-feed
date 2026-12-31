@@ -96,8 +96,9 @@ module PersonalizedFeed
         SQL
       end
 
-      # Subtract each candidate's average similarity to the background sample.
-      # Compute the average over the same matrix, including each valid diagonal.
+      # Center similarities against the full sample, including each valid diagonal.
+      # Return one array per seed in activity order. Missing vectors and self
+      # comparisons must leave a NULL in place so later columns stay aligned.
       def similarities
         model = Semantic::Neighbors.definition
         return [] if !model
@@ -120,13 +121,17 @@ module PersonalizedFeed
           ), baseline AS (
             SELECT AVG(unit::vector) AS center FROM vectors
           ), active AS MATERIALIZED (
-            SELECT topic_id, unit, (unit::vector <#> center) AS bias
-            FROM vectors CROSS JOIN baseline WHERE topic_id IN (:active)
+            SELECT topic_id, position, unit, (unit::vector <#> center) AS bias
+            FROM unnest(ARRAY[:active]::integer[]) WITH ORDINALITY AS topics(topic_id, position)
+            LEFT JOIN vectors USING (topic_id)
+            CROSS JOIN baseline
           )
-          SELECT seed.topic_id AS seed_id, active.topic_id,
-                 active.bias - (seed.unit <#> active.unit) AS value
-          FROM vectors seed CROSS JOIN active
-          WHERE seed.topic_id <> active.topic_id
+          SELECT seed.topic_id AS seed_id, ARRAY(
+            SELECT CASE WHEN seed.topic_id <> active.topic_id
+                        THEN active.bias - (seed.unit <#> active.unit) END
+            FROM active ORDER BY active.position
+          ) AS similarities
+          FROM vectors seed
         SQL
       end
 
