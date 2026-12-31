@@ -55,8 +55,7 @@ pins, bump-only activity, the reader's mute list and personal sorting in the ref
 set. This comparison cannot establish a causal improvement over Latest.
 
 Reader feedback counts changes saved in this period. A repeated identical action is
-ignored. Undo, restore and resetting a preference are separate events. The current
-stock of choices is available from the saved-feedback query.
+ignored. Undo, restore and resetting a preference are separate events.
 
 ## First page
 
@@ -89,9 +88,7 @@ stock of choices is available from the saved-feedback query.
   replied in both discussions. This differs from the shared-like signal. The table
   describes what supported matches, independent of which reason won
   the explanation. It cannot isolate the contribution of a particular input. Position,
-  exposure and freshness affect observed outcomes. [Joachims, Swaminathan and Schnabel](https://arxiv.org/abs/1608.04468)
-  explain why raw click data can reinforce placement bias. This report makes some of
-  those differences visible without assuming a correction for them.
+  exposure and freshness affect observed outcomes.
 
 ## Operations
 
@@ -140,9 +137,9 @@ interests. Embedding coverage uses interests with a configured model and counts 
 vectors. Embedding matches use interests with vectors. Signal returns are recent neighbors
 before final per-reader filtering. Partial jobs also count as successful demand or warm jobs.
 Activity counts and last preparation status are cached observations, independent of the
-selected reporting period. See [performance notes](performance.md) for local costs.
+selected reporting period.
 
-## Durability and Data Explorer
+## Retention and durability
 
 The admin report merges the durable checkpoint with newer Redis increments. Every 15
 minutes, even if disabled, a job locks each observed day, calculates deltas within the
@@ -151,14 +148,3 @@ Legacy and unified diagnostics have separate checkpoints. Redis can lose increme
 the last successful save. Daily SQL totals expire after 90 calendar days. Distinct
 reader and topic estimates are HyperLogLog unions over daily sketches with 30-day expiry. They can reset
 after Redis loss and must never be added across days.
-
-The following queries return aggregates only. They omit increments still awaiting a
-checkpoint. Missing days do not establish zero activity. Use the deployment date when
-comparing periods across versions.
-
-- [Unified readiness, evidence and reading](data-explorer-unified.sql)
-- [Reading by source, discovery, position, replies and evidence](data-explorer-sources.sql)
-- [Cross-version daily totals](data-explorer-metrics.sql)
-- [Prepared inventory](data-explorer-inventory.sql)
-- [Saved feedback](data-explorer-feedback.sql)
-- [Site-wide public topic supply](data-explorer-topic-freshness.sql)

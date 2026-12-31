@@ -11,20 +11,8 @@ module PersonalizedFeed
       MIN_SUPPORT = 2
       SUPPORT_PRIOR = 3
 
-      def self.available?
-        true
-      end
-
       def self.model_key
         "collaborative:v2"
-      end
-
-      def self.call(topic, mode: :recent)
-        return [] unless topic && TopicScope.eligible.where(id: topic.id).exists?
-
-        ids = cached_ids(topic, mode:)
-        eligible_ids = TopicScope.eligible.where(id: ids).pluck(:id).to_set
-        ids.select { |id| eligible_ids.include?(id) }
       end
 
       # The feed evaluates all seeds and candidates in bulk. Never serve

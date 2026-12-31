@@ -91,7 +91,7 @@ module PersonalizedFeed
               topic_id,
               candidate: candidates[topic_id],
               activity_rank: activity_ranks[topic_id],
-              age: TopicActivity.age_days(at, nil),
+              age: TopicActivity.age_days(at),
               read_state: Ranker.read_state(last_read, last_visited, highest),
               exposures: Ranker.repeats(exposures, topic_id),
               negative: negative.include?(topic_id),

@@ -15,11 +15,11 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
     users.each { |user| Fabricate(:post_action, user:, post: topic.first_post, created_at:) }
   end
 
-  describe ".call" do
+  describe ".cached_ids" do
     it "finds shared appreciation without embeddings or a target reader's like history" do
       SiteSetting.ai_embeddings_enabled = false if SiteSetting.respond_to?(:ai_embeddings_enabled=)
 
-      expect(described_class.call(seed)).to eq([related.id])
+      expect(described_class.cached_ids(seed)).to eq([related.id])
     end
 
     it "requires two independent supporters, even when one person likes several replies" do
@@ -31,7 +31,7 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
       unrelated = Fabricate(:topic_with_op)
       like_topic(unrelated, [Fabricate(:user), Fabricate(:user)])
 
-      expect(described_class.call(seed)).to eq([related.id])
+      expect(described_class.cached_ids(seed)).to eq([related.id])
     end
 
     it "counts each supporter once and discounts broadly popular topics" do
@@ -43,7 +43,7 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
       end
       repeated.update!(like_count: 1000)
 
-      expect(described_class.call(seed)).to eq([related.id, repeated.id])
+      expect(described_class.cached_ids(seed)).to eq([related.id, repeated.id])
     end
 
     it "reduces the influence of people who like many different topics" do
@@ -52,7 +52,7 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
       [seed, weak_match].each { |topic| like_topic(topic, prolific_likers) }
       prolific_likers.each { |user| 4.times { like_topic(Fabricate(:topic_with_op), [user]) } }
 
-      expect(described_class.call(seed)).to eq([related.id, weak_match.id])
+      expect(described_class.cached_ids(seed)).to eq([related.id, weak_match.id])
     end
 
     it "uses older public likes but never private likes to estimate the breadth of a liker" do
@@ -63,7 +63,7 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
       like_topic(older, likers)
 
       # If the year filter were applied before weighting, the newer ID would win.
-      expect(described_class.call(seed)).to eq([related.id, other.id])
+      expect(described_class.cached_ids(seed)).to eq([related.id, other.id])
 
       hidden = Fabricate(:private_category, group: Fabricate(:group))
       2.times do
@@ -71,10 +71,10 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
         like_topic(topic, [first_liker, second_liker])
       end
       Discourse.cache.clear
-      expect(described_class.call(seed)).to eq([related.id, other.id])
+      expect(described_class.cached_ids(seed)).to eq([related.id, other.id])
     end
 
-    it "uses only public eligible topics as seeds and suggestions" do
+    it "returns only eligible public suggestions on a cache miss" do
       restricted =
         Fabricate(:topic_with_op, category: Fabricate(:private_category, group: Fabricate(:group)))
       hidden = Fabricate(:topic_with_op, visible: false)
@@ -88,9 +88,7 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
         like_topic(topic, [first_liker, second_liker])
       end
 
-      expect(described_class.call(seed)).to eq([related.id])
-      expect(described_class.call(restricted)).to eq([])
-      expect(described_class.call(excluded)).to eq([])
+      expect(described_class.cached_ids(seed)).to eq([related.id])
     end
 
     it "ignores removed likes and evidence from deleted, hidden, or system posts" do
@@ -106,7 +104,7 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
         post_action_type_id: PostActionType.types[:spam],
       )
 
-      expect(described_class.call(seed)).to eq([related.id])
+      expect(described_class.cached_ids(seed)).to eq([related.id])
     end
 
     it "requires recent evidence on both the seed and suggested topic" do
@@ -115,8 +113,8 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
       stale_seed = Fabricate(:topic_with_op)
       like_topic(stale_seed, [first_liker, second_liker], created_at: 181.days.ago)
 
-      expect(described_class.call(seed)).to eq([related.id])
-      expect(described_class.call(stale_seed)).to eq([])
+      expect(described_class.cached_ids(seed)).to eq([related.id])
+      expect(described_class.cached_ids(stale_seed)).to eq([])
     end
 
     it "uses discussion activity rather than new likes to distinguish recent and archive topics" do
@@ -128,14 +126,14 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
         like_topic(topic, [first_liker, second_liker])
       end
 
-      expect(described_class.call(seed)).to contain_exactly(
+      expect(described_class.cached_ids(seed)).to contain_exactly(
         related.id,
         middle.id,
         older.id,
         revived.id,
       )
-      expect(described_class.call(seed, mode: :archive)).to eq([dormant.id])
-      expect(described_class.call(seed, mode: :all)).to contain_exactly(
+      expect(described_class.cached_ids(seed, mode: :archive)).to eq([dormant.id])
+      expect(described_class.cached_ids(seed, mode: :all)).to contain_exactly(
         related.id,
         middle.id,
         older.id,
@@ -144,23 +142,12 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
       )
     end
 
-    it "honors visibility and exclusion changes while shared neighbors are cached" do
-      expect(described_class.call(seed)).to eq([related.id])
-
-      related.update!(category: Fabricate(:private_category, group: Fabricate(:group)))
-      expect(described_class.call(seed)).to eq([])
-
-      related.update!(category: seed.category)
-      SiteSetting.personalized_feed_excluded_categories = seed.category_id.to_s
-      expect(described_class.call(seed)).to eq([])
-    end
-
     it "limits the sampled history of prolific likers" do
       stale_match = Fabricate(:topic_with_op)
       like_topic(stale_match, [first_liker, second_liker], created_at: 1.day.ago)
 
       stub_const(described_class, :HISTORY_LIMIT, 2) do
-        expect(described_class.call(seed)).to eq([related.id])
+        expect(described_class.cached_ids(seed)).to eq([related.id])
       end
     end
 
@@ -170,7 +157,7 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
       [seed, stale_match].each { |topic| like_topic(topic, previous_likers, created_at: 1.day.ago) }
 
       stub_const(described_class, :LIKER_LIMIT, 2) do
-        expect(described_class.call(seed)).to eq([related.id])
+        expect(described_class.cached_ids(seed)).to eq([related.id])
       end
     end
 
@@ -185,7 +172,7 @@ RSpec.describe PersonalizedFeed::Collaborative::Neighbors do
       end
 
       stub_const(described_class, :SEED_ACTION_LIMIT, 2) do
-        expect(described_class.call(seed)).to eq([])
+        expect(described_class.cached_ids(seed)).to eq([])
       end
     end
   end

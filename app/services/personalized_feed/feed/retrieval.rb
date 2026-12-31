@@ -131,7 +131,7 @@ module PersonalizedFeed
         candidates
           .select { |candidate| activity.key?(candidate[:topic_id]) }
           .sort_by do |candidate|
-            age = TopicActivity.age_days(activity.fetch(candidate[:topic_id]), nil)
+            age = TopicActivity.age_days(activity.fetch(candidate[:topic_id]))
             [
               candidate[:score].positive? ? 0 : 1,
               age > 365 ? 1 : 0,

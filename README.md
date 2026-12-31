@@ -6,15 +6,13 @@ shared likes, existing topic embeddings, visible tags and categories. It works w
 Discourse AI. All signals stay on the same site. No training or embedding requests run
 in the plugin.
 
-**Experimental.** Keep Latest available. The [offline evaluation](docs/unified-ranking.md#what-the-offline-evaluation-supports)
-measured participation. A [reader pilot](docs/roadmap.md) can show whether the feed
-helps people find discussions worth reading.
+**Experimental.** Keep Latest available while you evaluate For you on your site.
 
 ## Try it
 
 1. Install the plugin and run the usual Discourse migrations. Enable
    `personalized_feed_enabled`. It is off by default.
-2. Access starts with staff. Choose a pilot group in `personalized_feed_allowed_groups`.
+2. Access starts with staff. Choose groups in `personalized_feed_allowed_groups`.
    Set `personalized_feed_excluded_categories` and `personalized_feed_excluded_tags` to
    remove subjects from both suggestions and the evidence used to recommend them.
 3. Open **For you** as an eligible signed-in member. Existing reads, likes and replies
@@ -34,9 +32,9 @@ helps people find discussions worth reading.
 The first personal recommendation leads the list. Recent unseen discussions can
 appear between matches. On busy sites an unseen personal match with no replies in
 the last hour can earn the tenth slot when the rest of the list is active. When
-personal supply is short, discussions in watched or tracked
-categories and tags and popular topics from Hot can fill the list. Each has a truthful
-reason. The report counts each kind separately.
+there are too few matches, the feed can add topics from watched or tracked
+categories and tags, then popular topics from Hot. The report counts each source
+separately. See [how ranking works](docs/architecture.md#ranking).
 
 A first visit can show a preparation notice, a lack of history, no eligible matches or a
 failure. A private MessageBus notification and up to 30 seconds of polling cover completion.
@@ -65,30 +63,16 @@ site default alone.
   tracking is added. See [storage and expiry](docs/architecture.md).
 - Account deletion and anonymization clear reader-specific feed state even while the
   plugin is disabled. Site-level aggregate counts remain.
-- The [ranking notes](docs/unified-ranking.md) cover research, scoring and its limits.
-  The [pilot plan](docs/roadmap.md) and [cost probes](docs/performance.md) describe what
-  still needs measurement on a real community.
 
-## Upgrading
+## Upgrading from selectable recommendation methods
 
-Ranking version 8 reuses the unified profile, feedback, prepared pool and daily
-diagnostics. The activity update needs no additional migration. Deploy the web and
-worker changes together and refresh any open lists from the previous ranking version.
-The following migration instructions apply to sites upgrading from older prototypes.
+Deploy web and worker code together. Existing feedback, inferred profiles and saved
+daily totals survive. The plugin rebuilds prepared recommendations in the background.
+Readers with an older list open should refresh it. New metrics start at rollout.
 
-The additive migration adds daily diagnostics and a separate checkpoint. Short-lived
-snapshots use a separate key so older workers cannot interpret new attribution data as
-legacy event flags. Deploy web and worker code together. Old single-method inventories
-and pagination tokens are incompatible. The unified pool rebuilds in the background.
-Existing feedback, inferred profiles and previously saved daily totals survive.
-The dashboard starts measuring new outcomes at rollout, with no retroactive estimates.
-
-**Run post-deployment migrations after old workers have drained.** The cleanup removes
-the old default-method and choice-group settings, the per-user method preference and
-the second pool. This step is irreversible. Back up first if rollback to a selectable
-method is required. Old columns stay in place for compatibility. A migration from
-earlier prototypes also retires the interest catalog and raw session and event ledgers.
-The earlier per-user opt-out is no longer supported.
+**Drain old workers before running post-deployment migrations.** The cleanup removes
+the old method settings, per-user method preferences and alternate inventories.
+Back up first if you need to roll back to selectable methods. This step is irreversible.
 
 ## Verify locally
 
@@ -99,8 +83,4 @@ plugin=plugins/discourse-personalized-feed
 LOAD_PLUGINS=1 bin/rspec "$plugin/spec"
 LOAD_PLUGINS=1 bin/qunit --standalone --target discourse-personalized-feed
 (cd "$plugin" && pnpm lint)
-TAKE_SCREENSHOTS=1 LOAD_PLUGINS=1 SCREENSHOTS_SUBSET=personalized-feed \
-  bin/rspec spec/system/theme_screenshots_spec.rb
 ```
-
-The [performance probes](docs/performance.md) use synthetic test data.

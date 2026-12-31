@@ -21,18 +21,22 @@ RSpec.describe PersonalizedFeed::Feed::Ranker do
     end
   end
 
-  describe ".score" do
+  describe ".row" do
     it "balances current conversation, multiple weak matches and a single strong interest" do
       scores = ->(relevance, strongest, rank, age) do
-        described_class.score(
-          relevance:,
-          strongest:,
+        described_class.row(
+          1,
+          candidate: {
+            score: relevance,
+            signals: [{ kind: "tag", seed_id: 2, strength: strongest }],
+          },
           activity_rank: rank,
           age:,
           read_state: :unseen,
+          momentum: nil,
           exposures: 0,
-          penalty: 0,
-        )
+          negative: false,
+        ).fetch(:score)
       end
       active = scores.call(0.45, 0.45, 0, 0)
       expect(active).to be > scores.call(0.45, 0.45, 15, 0)

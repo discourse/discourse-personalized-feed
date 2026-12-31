@@ -64,8 +64,8 @@ module PersonalizedFeed
       scope
     end
 
-    def self.age_days(last_posted_at, created_at)
-      [(Time.current - (last_posted_at || created_at)) / 1.day, 0].max
+    def self.age_days(last_posted_at)
+      [(Time.current - last_posted_at) / 1.day, 0].max
     end
 
     def self.multiplier(age_days)
@@ -74,7 +74,7 @@ module PersonalizedFeed
     end
 
     def self.counter(last_posted_at)
-      age = age_days(last_posted_at, nil)
+      age = age_days(last_posted_at)
       AGE_COUNTERS[[30, 180, 365].index { |days| age <= days } || 3]
     end
 

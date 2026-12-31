@@ -2,15 +2,16 @@
 
 `TopicQuery#list_personalized` produces a native `TopicList` and the discovery UI renders
 it. No feed request retrieves neighbors, trains a model or requests an embedding.
-[Ranking](unified-ranking.md) describes the evidence and formulas. [Metrics](metrics.md)
-defines the counters and their limitations.
+See [ranking](#ranking) for how topics are ordered and [Feed insights](metrics.md)
+for how the plugin measures delivery and reading.
 
 ## Access and boundaries
 
 Feed pages, preferences, feedback, events and preparation require an authenticated member
 of an allowed group. Only admins can read the report. The optional homepage registration
 keeps `/personalized` as the canonical list. On core versions with per-visitor
-availability, members outside the pilot get the first top menu item. Earlier registry versions fall back to Latest on the server.
+availability, members without access get the first top menu item. Earlier registry versions
+fall back to Latest on the server.
 Anonymous users follow core's public homepage selection.
 
 `TopicScope.eligible` starts with regular, listed, undeleted topics in public categories.
@@ -130,6 +131,26 @@ to expire on its original schedule. Sparse samples skip both pair queries.
 Generation-specific Redis hashes keep a reader from combining one sample's
 column order with another's scores. Missing rows contribute no new evidence.
 The admin endpoint exposes only aggregate coverage, timing and failure information.
+
+## Ranking
+
+1. [Seeds](../app/services/personalized_feed/activity/seeds.rb) selects up to 12 public
+   topics from explicit interests and decaying reading, like and reply history.
+   Explicit interests come first. Repeated categories get lower priority.
+2. [Retrieval](../app/services/personalized_feed/feed/retrieval.rb) finds candidates
+   through shared likes, existing embeddings, visible tags and named categories.
+   [Fusion](../app/services/personalized_feed/feed/fusion.rb) combines their positions
+   in each list using weighted reciprocal rank. It keeps two supporting interests
+   per signal and the strongest applicable penalty from **Less like this**.
+3. At each visit, [Momentum](../app/services/personalized_feed/feed/momentum.rb)
+   blends the prepared matches with recent discussion activity and shared
+   participants. The sample contributes only when at least four discussions have
+   replies in the preceding hour. Its weight increases up to 20 active discussions.
+4. [Ranker](../app/services/personalized_feed/feed/ranker.rb) accounts for recency,
+   read state and repeated exposure. It spreads similar scores across authors,
+   interests and categories. The first row is a match. Unseen recent discussions
+   can appear between matches. On busy sites, a competitive unseen match with no
+   replies in the last hour can earn position ten if no earlier row is quiet.
 
 ## Serving and pagination
 

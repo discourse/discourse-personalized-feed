@@ -84,6 +84,37 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
       expect(current[:score]).to be > first[:score]
     end
 
+    it "rechecks shared-like matches and their seeds while the neighbor cache is warm" do
+      likers = Fabricate.times(2, :user)
+      [seed, match].each do |topic|
+        likers.each { |liker| Fabricate(:post_action, user: liker, post: topic.first_post) }
+      end
+      described_class.call(user)
+      expect(described_class.inventory(user)[:candidates]).to contain_exactly(
+        include(topic_id: match.id, signals: [include(kind: "collaborative")]),
+      )
+
+      private_category = Fabricate(:private_category, group: Fabricate(:group))
+      original_category = match.category
+      match.update!(category: private_category)
+      freeze_time(6.minutes.from_now)
+      described_class.call(user)
+      expect(described_class.inventory(user)[:candidates]).to be_empty
+
+      match.update!(category: original_category)
+      seed.update!(category: private_category)
+      freeze_time(6.minutes.from_now)
+      described_class.call(user)
+      expect(described_class.inventory(user)[:candidates]).to be_empty
+
+      excluded = Fabricate(:category)
+      seed.update!(category: excluded)
+      SiteSetting.personalized_feed_excluded_categories = excluded.id.to_s
+      freeze_time(6.minutes.from_now)
+      described_class.call(user)
+      expect(described_class.inventory(user)[:candidates]).to be_empty
+    end
+
     it "keeps supported recommendations when just one source fails" do
       PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
       semantic_provider.stubs(:call).raises(ActiveRecord::QueryCanceled)

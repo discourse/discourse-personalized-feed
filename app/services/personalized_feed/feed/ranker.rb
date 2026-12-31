@@ -39,48 +39,15 @@ module PersonalizedFeed
         age:,
         read_state:,
         momentum:,
-        exposures: 0,
-        negative: false
+        exposures:,
+        negative:
       )
         signals = candidate&.dig(:signals) || []
         return if signals.empty? && negative
         penalty = negative ? Fusion::NEGATIVE_WEIGHT : candidate&.dig(:penalty).to_f
-        value =
-          score(
-            topic_id:,
-            momentum:,
-            relevance: candidate&.dig(:score).to_f,
-            strongest: candidate&.dig(:strongest) || signals.first&.dig(:strength).to_f,
-            activity_rank:,
-            age:,
-            read_state:,
-            exposures:,
-            penalty:,
-          )
-        {
-          topic_id:,
-          score: value,
-          penalized: penalty.positive?,
-          read_state:,
-          source: signals.present? ? "personalized" : "fresh",
-          quiet: momentum&.quiet?(topic_id),
-          seed_id: signals.first&.dig(:seed_id),
-          signals: signals.map { |signal| signal.slice(:seed_id, :kind) },
-          archive: age > 365,
-        }
-      end
+        relevance = candidate&.dig(:score).to_f
+        strongest = candidate&.dig(:strongest) || signals.first&.dig(:strength).to_f
 
-      def self.score(
-        relevance:,
-        strongest:,
-        activity_rank:,
-        age:,
-        read_state:,
-        exposures:,
-        penalty:,
-        momentum: nil,
-        topic_id: nil
-      )
         # Position among the most recently active discussions gives a usable
         # prior on both quiet and busy sites. A bump alone doesn't count.
         activity = activity_rank ? 4.0 / (4 + activity_rank) / (1 + age / 3.0) : 0.0
@@ -91,8 +58,21 @@ module PersonalizedFeed
         match = 0.65 * relevance + strong_match
         score = match + activity + freshness
         score = momentum.score(topic_id, score, match) if momentum
-        score * TopicActivity.multiplier(age) * READ_WEIGHTS.fetch(read_state) *
-          (0.8**[exposures, 5].min) * (1.0 - penalty)
+        score =
+          score * TopicActivity.multiplier(age) * READ_WEIGHTS.fetch(read_state) *
+            (0.8**[exposures, 5].min) * (1.0 - penalty)
+
+        {
+          topic_id:,
+          score:,
+          penalized: penalty.positive?,
+          read_state:,
+          source: signals.present? ? "personalized" : "fresh",
+          quiet: momentum&.quiet?(topic_id),
+          seed_id: signals.first&.dig(:seed_id),
+          signals: signals.map { |signal| signal.slice(:seed_id, :kind) },
+          archive: age > 365,
+        }
       end
 
       def self.call(rows, limit:, momentum: nil)
