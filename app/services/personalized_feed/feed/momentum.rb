@@ -3,7 +3,6 @@
 module PersonalizedFeed
   module Feed
     # One site-wide activity estimate and up to twelve private interests per visitor.
-    # The replay uses the same score, affinity pooling and placement rules as the feed.
     class Momentum
       POOL = 128
       BACKGROUND = 2_000

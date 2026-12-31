@@ -1,11 +1,9 @@
 # Evaluating a Discourse pilot
 
 **Current recommendation.** Keep For you optional, alongside Latest. Start with a small
-group on a public community whose members expect the feature. The [offline evaluation](../benchmarks/replay/README.md)
-favored the combined fallback signals over the individual inputs and favored chronological
-order over all of them for next-day participation. The
-[busy-site replay](../benchmarks/replay/mirror/README.md) evaluates shorter horizons
-and the shared activity sample. Both tests tell us little about readers who seldom reply.
+group on a public community whose members expect the feature. The
+[offline evaluation](unified-ranking.md#what-the-offline-evaluation-supports) found
+different results on busy and slow sites. It tells us little about readers who seldom reply.
 
 ## Staff check
 
@@ -60,9 +58,8 @@ instrumentation comparable and do not force a homepage switch. Assignment and me
 for the control arm require a separate reviewed experiment. They are not enabled here.
 
 On a busy site, compare with a third ordering based on recent activity alone if the
-sample supports three groups. The [mirror replay](../benchmarks/replay/mirror/README.md)
-includes a simple control that counts distinct commenters in the last hour and
-breaks ties by last post. To isolate the contribution of personal interests, compare
+sample supports three groups. For example, count distinct commenters in the last hour
+and break ties by last post. To isolate the contribution of personal interests, compare
 two versions of the same ranker with the same candidate pool, exclusions, refresh
 schedule and layout. Omit the reader's interests in one version. Decide which
 comparison is primary before sizing the trial.

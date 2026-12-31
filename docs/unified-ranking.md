@@ -22,7 +22,7 @@ about the same topic. A discussion that has just arrived may have only one of th
   a shorter decay for these lists. [Bruch, Gai and Ingber](https://arxiv.org/abs/2210.11934)
   found substantial sensitivity to the rank constant and good results from learned
   score combinations in hybrid search. Our short-horizon coefficients come from a
-  [separate offline fit](../benchmarks/replay/mirror/README.md). Neither that fit nor
+  separate offline fit. Neither that fit nor
   the papers establish the right weights for reading on an individual forum.
 - Model activity alongside subject affinity. [Lan and colleagues](https://arxiv.org/abs/1806.08468)
   studied time-dependent posting and participation history in course discussions.
@@ -204,29 +204,11 @@ before changing weights. Primary implementation lives in [Seeds](../app/services
 
 ## What the offline evaluation supports
 
-On two public question-and-answer communities the fallback ranking beat each isolated
-signal on held-out top-ten hit rate and normalized discounted cumulative gain (nDCG).
-A chronological list was stronger at predicting next-day participation on both sites.
+On two public question-and-answer communities, chronological order was better at
+predicting which unseen questions a returning contributor would join the next day.
+The activity threshold was rarely reached. On a high-volume discussion mirror, the
+combined ranking beat both chronology and recent activity alone at predicting the
+next first comment by a returning contributor over shorter intervals.
 
-| 2023 held-out | Warm reader-days | Combined hit@10 | Chronological hit@10 | Combined nDCG@10 | Chronological nDCG@10 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Music | 1,830 | 81.64% | 83.06% | 0.5385 | 0.5511 |
-| Home Improvement | 5,702 | 58.77% | 62.15% | 0.2983 | 0.3127 |
-
-Compared with chronological order, the unified top tens gained 39 and 627 relevant
-recommendations and dropped 80 and 942 respectively. These counts describe overlap
-with later participation. Only 3 of 1,014 labels on topics inactive for at least seven
-days were recovered. In a follow-up with unchanged weights and no vectors, hit@10 was
-79.84% on Music and 57.65% on Home Improvement. The effect of the co-participation
-proxy on nDCG was inconclusive on both sites.
-Those results predate the new activity score. On repeating the original test with
-the new code, the activity threshold was reached on one eligible Music day and
-29 Home Improvement days. Chronology remained ahead on both. Counting comments
-as replies changed that result on Home Improvement. See the
-[same-forum comparison](../benchmarks/replay/README.md#checking-ranking-version-8-on-the-same-forums).
-The [mirror protocol](../benchmarks/replay/mirror/README.md)
-tests the Ruby score separately on a high-volume stream. Its target is the next first
-comment by a returning contributor. It cannot answer whether people would read, enjoy
-or return for the recommendations. Keep Latest readily available.
-See [protocol, ablations and uncertainty](../benchmarks/replay/README.md) and
-[the proposed Discourse pilot](roadmap.md).
+Neither test measures how often readers find a useful topic without replying.
+Keep Latest available and [evaluate discovery with readers](roadmap.md).

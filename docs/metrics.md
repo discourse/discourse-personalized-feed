@@ -52,8 +52,7 @@ For previously unvisited personal matches, compare topics inside and outside the
 public discussions with the most recent posts **when the list was built**. The table
 shows delivery through sustained reading. It is a reference for overlap. It ignores
 pins, bump-only activity, the reader's mute list and personal sorting in the reference
-set. The [offline study](../benchmarks/replay/README.md) instead compares with the ten
-most recent **unseen** questions. Neither comparison measures causal lift over Latest.
+set. This comparison cannot establish a causal improvement over Latest.
 
 Reader feedback counts changes saved in this period. A repeated identical action is
 ignored. Undo, restore and resetting a preference are separate events. The current

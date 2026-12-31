@@ -6,11 +6,9 @@ shared likes, existing topic embeddings, visible tags and categories. It works w
 Discourse AI. All signals stay on the same site. No training or embedding requests run
 in the plugin.
 
-**Experimental.** Keep Latest available. The [public archive replay](benchmarks/replay/README.md)
-tests the fallback ranking on two question-and-answer communities. The
-[mirror replay](benchmarks/replay/mirror/README.md) tests short-term discussion activity
-and personal interests together. Both use participation as a proxy. A reader pilot
-is needed to learn whether the feed helps people find discussions worth reading.
+**Experimental.** Keep Latest available. The [offline evaluation](docs/unified-ranking.md#what-the-offline-evaluation-supports)
+measured participation. A [reader pilot](docs/roadmap.md) can show whether the feed
+helps people find discussions worth reading.
 
 ## Try it
 
@@ -105,5 +103,4 @@ TAKE_SCREENSHOTS=1 LOAD_PLUGINS=1 SCREENSHOTS_SUBSET=personalized-feed \
   bin/rspec spec/system/theme_screenshots_spec.rb
 ```
 
-The [performance probes](docs/performance.md) use synthetic test data. The optional
-[research replay](benchmarks/replay/README.md) runs independently of a live site.
+The [performance probes](docs/performance.md) use synthetic test data.

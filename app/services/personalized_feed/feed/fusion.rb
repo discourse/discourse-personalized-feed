@@ -15,8 +15,7 @@ module PersonalizedFeed
       SECONDARY_WEIGHT = 0.25
       NEGATIVE_WEIGHT = 0.7
 
-      def initialize(rank_constant: RANK_CONSTANT)
-        @rank_constant = rank_constant.to_f
+      def initialize
         @matches = {}
         @penalties = {}
       end
@@ -70,7 +69,7 @@ module PersonalizedFeed
       private
 
       def discount(zero_based_rank)
-        (@rank_constant + 1) / (@rank_constant + 1 + zero_based_rank)
+        (RANK_CONSTANT + 1) / (RANK_CONSTANT + 1 + zero_based_rank)
       end
     end
   end
