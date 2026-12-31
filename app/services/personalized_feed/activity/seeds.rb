@@ -42,9 +42,18 @@ module PersonalizedFeed
           .where("created_at >= ? AND created_at < ?", action_since, cutoff)
           .order(created_at: :desc)
           .limit(300)
-          .pluck(:target_topic_id, :action_type)
-          .each { |id, type| scores[id] += type == UserAction::LIKE ? 2.0 : 0.5 if id }
-        eligible = TopicScope.eligible.where(id: scores.keys).pluck(:id).to_set
+          .pluck(:target_topic_id, :action_type, :created_at)
+          .each do |id, type, at|
+            next unless id
+            weight = type == UserAction::LIKE ? 2.0 : 0.5
+            scores[id] += weight * (0.5**((cutoff - at) / 14.days.to_f))
+          end
+        eligible =
+          TopicScope
+            .without_ignored_authors(TopicScope.eligible, user)
+            .where(id: scores.keys)
+            .pluck(:id)
+            .to_set
         rows =
           scores
             .select { |id, score| eligible.include?(id) && score >= 0.05 }
@@ -54,24 +63,42 @@ module PersonalizedFeed
         { rows:, action_scanned_at: cutoff }
       end
 
-      def self.call(user, profile: nil)
+      def self.call(user, profile: nil, scope: nil)
         rows = profile || UserState.find_by(user_id: user.id)&.profile_rows || []
         scores = rows.to_h { |row| [row[:topic_id], row[:score]] }
-        Feedback
-          .where(user_id: user.id, affinity: 1)
-          .order(updated_at: :desc)
-          .limit(100)
-          .pluck(:topic_id)
-          .each { |id| scores[id] = 4.0 }
+        explicit =
+          Feedback
+            .where(user_id: user.id, affinity: 1, dismissed: false, excluded_seed: false)
+            .order(updated_at: :desc, topic_id: :desc)
+            .limit(100)
+            .pluck(:topic_id)
+        explicit.each { |id| scores[id] = 4.0 }
+        return [] if scores.empty?
         excluded =
-          Feedback.where(user_id: user.id).where("dismissed OR excluded_seed").select(:topic_id)
-        eligible =
-          TopicScope.eligible.where(id: scores.keys).where.not(id: excluded).pluck(:id).to_set
-        scores
-          .select { |id, _| eligible.include?(id) }
-          .sort_by { |id, score| [-score, -id] }
-          .first(LIMIT)
-          .map { |id, score| { topic_id: id, weight: [score / 4.0, 1.0].min } }
+          Feedback.where(user_id: user.id).where("excluded_seed OR affinity < 0").select(:topic_id)
+        scope ||= TopicQuery.new(user).personalized_eligible_topics
+        categories =
+          scope
+            .where(topics: { id: scores.keys })
+            .where.not(topics: { id: excluded })
+            .reorder(nil)
+            .pluck("topics.id", "topics.category_id")
+            .to_h
+        # Prioritize recent explicit choices. Leave room for smaller interests
+        # when several equally strong inferred seeds come from one category.
+        selected = explicit.select { |id| categories.key?(id) }.first(LIMIT)
+        counts = selected.map { |id| categories[id] }.tally
+        remaining = categories.keys - selected
+        while selected.size < LIMIT && remaining.present?
+          id =
+            remaining.max_by do |candidate|
+              [scores[candidate] / Math.sqrt(1 + counts[categories[candidate]].to_i), candidate]
+            end
+          remaining.delete(id)
+          selected << id
+          counts[categories[id]] = counts[categories[id]].to_i + 1
+        end
+        selected.map { |topic_id| { topic_id:, weight: [scores[topic_id] / 4.0, 1.0].min } }
       end
     end
   end

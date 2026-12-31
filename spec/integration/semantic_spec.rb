@@ -1,4 +1,7 @@
 # frozen_string_literal: true
+
+return unless defined?(::DiscourseAi::Embeddings)
+
 RSpec.describe PersonalizedFeed::Semantic::Neighbors do
   fab!(:seed, :topic_with_op)
   fab!(:related, :topic_with_op)
@@ -19,17 +22,49 @@ RSpec.describe PersonalizedFeed::Semantic::Neighbors do
   end
 
   it "searches actual stored topic vectors, without remote inference or private candidates" do
-    expect(described_class.call(seed)).to eq([related.id])
+    expect(described_class.new.call(seed)).to eq([related.id])
+  end
+
+  it "invalidates cache entries and skips incompatible vectors during a model backfill" do
+    expect(described_class.new.call(seed)).to eq([related.id])
+    key = PersonalizedFeed::Feed::Retrieval.model_key
+    definition.update!(version: definition.version + 1)
+    expect(PersonalizedFeed::Feed::Retrieval.model_key).not_to eq(key)
+    embedded = nil
+    expect(described_class.new.call(seed) { |value| embedded = value }).to be_empty
+    expect(embedded).to eq(false)
+
+    schema = DiscourseAi::Embeddings::Schema.for(Topic)
+    schema.store(seed, [1, 0, 0], "new-seed")
+    Discourse.cache.clear
+    expect(described_class.new.call(seed) { |value| embedded = value }).to be_empty
+    expect(embedded).to eq(true)
+
+    schema.store(related, [1, 0, 0], "new-related")
+    Discourse.cache.clear
+    expect(described_class.new.call(seed)).to eq([related.id])
   end
 
   it "returns no semantic candidates if the seed has no embedding" do
     unembedded = Fabricate(:topic_with_op)
-    expect(described_class.call(unembedded)).to eq([])
+    expect(described_class.new.call(unembedded)).to eq([])
   end
 
-  it "degrades to an empty semantic inventory when embeddings are disabled" do
+  it "does not use stored embeddings when the AI plugin is disabled" do
+    SiteSetting.discourse_ai_enabled = false
+    expect(described_class.model_key).to eq("unavailable")
+    expect(described_class.new.call(seed)).to eq([])
+  end
+
+  it "ignores an unavailable selected definition" do
+    definition.delete
+    expect(described_class.model_key).to eq("unavailable")
+    expect(described_class.new.call(seed)).to eq([])
+  end
+
+  it "skips topic similarity when embeddings are disabled" do
     SiteSetting.ai_embeddings_enabled = false
-    expect(described_class.call(seed)).to eq([])
+    expect(described_class.new.call(seed)).to eq([])
   end
 
   %w[<=> <#>].each do |distance_function|
@@ -50,20 +85,20 @@ RSpec.describe PersonalizedFeed::Semantic::Neighbors do
         schema.store(topic, [0.6, 0.8, 0], "test-#{topic.id}")
       end
 
-      result = described_class.call(seed)
+      result = described_class.new.call(seed)
 
       expect(result.first(3)).to eq([best.id, middle.id, older.id])
       expect(result).not_to include(archive.id, seed.id, private_topic.id)
-      expect(described_class.call(seed, mode: :archive)).to eq([archive.id])
+      expect(described_class.new.call(seed, mode: :archive)).to eq([archive.id])
     end
   end
 
   it "honors changed exclusions even when a seed's neighbors were cached" do
-    expect(described_class.call(seed)).to eq([related.id])
+    expect(described_class.new.call(seed)).to eq([related.id])
     excluded_category = Fabricate(:category)
     related.update!(category: excluded_category)
     SiteSetting.personalized_feed_excluded_categories = excluded_category.id.to_s
-    expect(described_class.call(seed)).to eq([])
+    expect(described_class.new.call(seed)).to eq([])
   end
 
   it "prepares archive backfill only when the reader's eligible recent matches are scarce" do

@@ -9,35 +9,27 @@ module PersonalizedFeed
         if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end
         return 0
       LUA
-      FINISH_QUEUE = DiscourseRedis::EvalHelper.new <<~LUA
-        if redis.call('hget', KEYS[1], 'revision') == ARGV[1] and
-          (ARGV[2] == '' or redis.call('hget', KEYS[1], 'queue_token') == ARGV[2]) then
-          redis.call('hdel', KEYS[1], 'queued_until')
-        end
-      LUA
       PUBLISHED = DiscourseRedis::EvalHelper.new <<~LUA
         if redis.call('hget', KEYS[1], 'revision') == ARGV[1] then
           redis.call('hset', KEYS[1], 'prepared_at', ARGV[2])
+          if redis.call('hget', KEYS[1], 'requested_model') == ARGV[3] then
+            redis.call('hdel', KEYS[1], 'queued_until', 'queue_token', 'preparation_error')
+          end
         end
       LUA
 
-      def self.inventory(user, model: nil)
-        return unless user && PersonalizedFeed.enabled_for?(user)
-        model ||= Source.key(user)
-        return if model == "unavailable"
-        UserState.find_by(user_id: user.id)&.inventory_for(
-          model,
-          retain_alternate: Source.choice_allowed?(user),
-        )
+      def self.inventory(user, model: Retrieval.model_key)
+        return unless PersonalizedFeed.enabled_for?(user)
+        UserState.find_by(user_id: user.id)&.inventory_for(model)
       end
 
-      def self.refresh_needed?(user_id, inventory)
+      def self.refresh_needed?(inventory)
         return true if !inventory
         # A pool with nothing to recommend retries at the floor, so a new reader's
         # first activity reaches the feed without waiting for the regular refresh.
         empty = inventory[:candidates].none? { |candidate| candidate[:score].to_f.positive? }
         inventory[:prepared_at].to_i <= (empty ? INTERVAL : REFRESH_AFTER).ago.to_i ||
-          UserState.where(user_id: user_id, preparation_needed: true).exists?
+          inventory[:preparation_needed]
       end
 
       def self.enqueue(user)
@@ -48,13 +40,12 @@ module PersonalizedFeed
         user,
         revision: State.version(user.id),
         generation: UserState.find_by(user_id: user.id)&.generation,
-        warm: false,
-        queue_token: nil
+        warm: false
       )
         return if !PersonalizedFeed.enabled_for?(user) || !State.processing_enabled?(user.id)
         return if !revision || State.version(user.id) != revision
-        source = Source.for(user)
-        model = source.model_key
+        started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+        model = Retrieval.model_key
         saved = UserState.find_by(user_id: user.id)
         return if saved&.generation != generation
         if saved&.prepared_at && saved.model == model && saved.prepared_at + INTERVAL > Time.current
@@ -81,95 +72,18 @@ module PersonalizedFeed
             return unless batch
           end
           profile = Activity::Seeds.profile(user, state: saved, pending: batch[:data])
-          seeds = Activity::Seeds.call(user, profile: profile[:rows])
-          topics = TopicScope.eligible.where(id: seeds.map { |s| s[:topic_id] }).index_by(&:id)
-          candidates = {}
-          seeds.each do |seed|
-            unless Discourse.redis.get(lock_key) == owner && Discourse.redis.get(slot) == owner
-              return nil
-            end
-            topic = topics[seed[:topic_id]]
-            next unless topic
-            source
-              .call(topic)
-              .each_with_index do |id, rank|
-                score = seed[:weight] / Math.sqrt(rank + 1)
-                candidates[id] = { topic_id: id, score:, seed_id: topic.id } if !candidates[id] ||
-                  candidates[id][:score] < score
+          # Reuse a relation, never its results. This resolves the reader's
+          # mute settings once while still querying current topic access.
+          scope = TopicQuery.new(user).personalized_eligible_topics
+          seeds = Activity::Seeds.call(user, profile: profile[:rows], scope:)
+          result =
+            Retrieval
+              .new(user, scope:)
+              .call(seeds) do
+                Discourse.redis.get(lock_key) == owner && Discourse.redis.get(slot) == owner
               end
-          end
-          positive_ids = candidates.filter_map { |id, candidate| id if candidate[:score].positive? }
-          eligible = TopicQuery.new(user).personalized_eligible_topics(positive_ids)
-          archive_needed =
-            TopicActivity
-              .in_band(eligible, 0, 365)
-              .limit(TopicQuery::DEFAULT_PER_PAGE_COUNT)
-              .count < TopicQuery::DEFAULT_PER_PAGE_COUNT
-          if archive_needed
-            seeds.each do |seed|
-              unless Discourse.redis.get(lock_key) == owner && Discourse.redis.get(slot) == owner
-                return nil
-              end
-              topic = topics[seed[:topic_id]]
-              next unless topic
-              source
-                .call(topic, mode: :archive)
-                .each_with_index do |id, rank|
-                  score = seed[:weight] / Math.sqrt(rank + 1)
-                  candidates[id] = { topic_id: id, score:, seed_id: topic.id } if !candidates[id] ||
-                    candidates[id][:score] < score
-                end
-            end
-          end
-          negatives =
-            Feedback
-              .where(user_id: user.id, affinity: -1, excluded_seed: false, dismissed: false)
-              .order(updated_at: :desc)
-              .limit(6)
-              .select(:topic_id)
-          TopicScope
-            .eligible
-            .where(id: negatives)
-            .each do |topic|
-              unless Discourse.redis.get(lock_key) == owner && Discourse.redis.get(slot) == owner
-                return nil
-              end
-              ([topic.id] + source.call(topic, mode: :all)).each_with_index do |id, rank|
-                row = candidates[id] ||= { topic_id: id, score: 0.0, seed_id: nil }
-                penalty = 0.7 / Math.sqrt(rank + 1)
-                if penalty > row[:penalty].to_f
-                  row[:penalty] = penalty
-                  row[:penalty_seed_id] = topic.id
-                end
-              end
-            end
-          fresh = User.find_by(id: user.id)
-          return unless PersonalizedFeed.enabled_for?(fresh)
-          activity =
-            TopicQuery
-              .new(user)
-              .personalized_eligible_topics(candidates.keys)
-              .reorder(nil)
-              .pluck("topics.id", Arel.sql(TopicActivity::SQL))
-              .to_h
-          inventory = {
-            candidates:
-              candidates
-                .values
-                .select { |candidate| activity.key?(candidate[:topic_id]) }
-                .sort_by do |candidate|
-                  age = TopicActivity.age_days(activity.fetch(candidate[:topic_id]), nil)
-                  [
-                    candidate[:score].positive? ? 0 : 1,
-                    age > 365 ? 1 : 0,
-                    -candidate[:score] * TopicActivity.multiplier(age),
-                    -candidate[:topic_id],
-                  ]
-                end
-                .first(300),
-            model:,
-            prepared_at: Time.current.to_i,
-          }
+          return unless result
+          inventory = { candidates: result[:candidates], model: }
           if publish(
                user.id,
                saved.generation,
@@ -181,15 +95,29 @@ module PersonalizedFeed
                inventory,
                batch[:token],
              )
-            Discourse.redis.hdel(State.key(user.id), "preparation_error")
             State.acknowledge(user.id, batch[:token])
-            State.execute(PUBLISHED, [State.key(user.id)], [revision, Time.current.to_i])
-            Source.notify(user)
+            State.execute(PUBLISHED, [State.key(user.id)], [revision, Time.current.to_i, model])
+            outcome =
+              if result[:counts][:matched_preparations]
+                "ready"
+              elsif seeds.empty?
+                "no_history"
+              elsif Build.ready?(user, inventory.merge(profile: profile[:rows]), scope:)
+                # A live match can be ready even when the durable pool is empty.
+                # Keep the background retrieval coverage counter independent.
+                "ready"
+              else
+                "no_matches"
+              end
+            Snapshot.resolve(user.id, revision, model, outcome)
+            State.notify(user)
+            elapsed = Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
             Metrics.record(
               user.id,
-              preparations: 1,
-              archive_preparations: archive_needed && seeds.present? ? 1 : 0,
-              **Metrics.method_counts(Source.kind(user), preparations: 1),
+              :preparations => 1,
+              **result[:counts],
+              (warm ? :warm_preparations : :demand_preparations) => 1,
+              **Metrics.duration(:prepare, elapsed),
             )
             Discourse.cache.write(
               "pf:health",
@@ -200,7 +128,6 @@ module PersonalizedFeed
         ensure
           State.execute(RELEASE, [lock_key], [owner])
           State.execute(RELEASE, [slot], [owner]) if slot
-          State.execute(FINISH_QUEUE, [State.key(user.id)], [revision, queue_token.to_s])
         end
       end
 
@@ -245,8 +172,7 @@ module PersonalizedFeed
                    Discourse.redis.get(slot) == owner
             return
           end
-          return unless Source.key(fresh) == inventory[:model]
-          saved.retain_inventory(fresh, inventory[:model])
+          return unless Retrieval.model_key == inventory[:model]
           saved.update!(
             profile: profile[:rows],
             candidates: inventory[:candidates],

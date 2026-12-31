@@ -12,7 +12,7 @@ module("Unit | Controller | personalized", function (hooks) {
     this.controller = this.owner.lookup("controller:personalized");
     this.controller.model = EmberObject.create({
       topics: [],
-      personalizedFeedPreferences: { preparation_status: "pending" },
+      personalizedFeedStatus: { preparation_status: "pending" },
     });
     this.refresh = sinon.stub(this.controller.router, "refresh");
   });
@@ -40,8 +40,7 @@ module("Unit | Controller | personalized", function (hooks) {
   });
 
   test("ignores an in-flight response after leaving the route", async function (assert) {
-    const originalPreferences =
-      this.controller.model.personalizedFeedPreferences;
+    const originalStatus = this.controller.model.personalizedFeedStatus;
     pretender.get("/personalized-feed/status.json", () => {
       this.controller.stopPreparation({ reset: true });
       return response({ preparation_status: "ready" });
@@ -51,8 +50,8 @@ module("Unit | Controller | personalized", function (hooks) {
     await settled();
 
     assert.strictEqual(
-      this.controller.model.personalizedFeedPreferences,
-      originalPreferences
+      this.controller.model.personalizedFeedStatus,
+      originalStatus
     );
     assert.false(this.refresh.called);
   });

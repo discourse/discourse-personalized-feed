@@ -2,6 +2,7 @@
 RSpec.describe "Activity-based personalized topic list" do
   fab!(:user) { Fabricate(:user, refresh_auto_groups: true) }
   fab!(:topic, :topic_with_op)
+  fab!(:seed, :topic_with_op)
 
   before do |example|
     SiteSetting.personalized_feed_enabled = true
@@ -15,7 +16,14 @@ RSpec.describe "Activity-based personalized topic list" do
 
   def ranked(*records)
     records.map do |t|
-      { topic_id: t.id, category_id: t.category_id, score: 1.0, source: "semantic" }
+      {
+        topic_id: t.id,
+        category_id: t.category_id,
+        score: 1.0,
+        source: "personalized",
+        signals: [{ kind: "semantic", seed_id: seed.id }],
+        read_state: :unseen,
+      }
     end
   end
 
@@ -23,10 +31,56 @@ RSpec.describe "Activity-based personalized topic list" do
     RateLimiter.new(limited_user, "personalized-feed-build", 60, 1.minute)
   end
 
+  if Plugin::Instance.method_defined?(:register_homepage) &&
+       Plugin::Instance
+         .instance_method(:register_homepage)
+         .parameters
+         .any? { |_, name| name == :available }
+    context "with For you selected as the homepage" do
+      before do
+        SiteSetting.has_login_hint = false
+        SiteSetting.top_menu = "categories|latest|top"
+        SiteSetting.default_homepage = "personalized"
+      end
+
+      it "loads the feed on the root route for an eligible member" do
+        get "/"
+        expect(response.status).to eq(200)
+        expect(response.body).to include(
+          '<meta name="discourse_current_homepage" content="personalized">',
+        )
+      end
+
+      it "resolves the configured top menu for a member outside the pilot" do
+        SiteSetting.personalized_feed_allowed_groups = Group::AUTO_GROUPS[:staff].to_s
+        get "/"
+        expect(response.status).to eq(200)
+        expect(response.body).to include(
+          '<meta name="discourse_current_homepage" content="categories">',
+        )
+        expect(PersonalizedFeed::Feed::Metrics.summary[:visits]).to eq(0)
+      end
+
+      it "keeps anonymous visitors on the first public list", :anonymous do
+        SiteSetting.top_menu = "latest|categories|top"
+        get "/"
+        expect(response.status).to eq(200)
+        expect(response.body).to include(
+          '<meta name="discourse_current_homepage" content="latest">',
+        )
+        expect(PersonalizedFeed::Feed::Metrics.summary[:visits]).to eq(0)
+      end
+    end
+  end
+
   it "returns an empty standard list before personalized recommendations are ready" do
     get "/personalized.json"
     expect(response.status).to eq(200)
     expect(topics).to be_empty
+    expect(response.parsed_body.dig("topic_list", "personalized_feed_status")).to eq(
+      "preparation_status" => "pending",
+      "prepared_at" => nil,
+    )
     expect(PersonalizedFeed::Feed::Metrics.summary[:served]).to eq(topics.length)
     expect(PersonalizedFeed::Feed::Metrics.summary[:exposed]).to eq(0)
     expect(PersonalizedFeed::State.read(user.id, "pending", {})).to be_empty
@@ -43,7 +97,54 @@ RSpec.describe "Activity-based personalized topic list" do
     expect(PersonalizedFeed::Feed::Metrics.summary).to include(
       first_page_topics: 1,
       personalized_first_page_topics: 0,
-      semantic_empty_visits: 0,
+      empty_first_pages: 0,
+      fill_only_visits: 1,
+      pending_visits: 1,
+    )
+  end
+
+  it "resolves each pending visit once when a preparation completes" do
+    freeze_time
+    PersonalizedFeed::Feedback.create!(user:, topic: seed, affinity: 1)
+    PersonalizedFeed::Collaborative::Neighbors.stubs(:cached_ids).returns([topic.id])
+    2.times { get "/personalized.json" }
+    expect(PersonalizedFeed::Feed::Metrics.summary).to include(
+      pending_visits: 2,
+      empty_first_pages: 2,
+    )
+    args = Jobs::PersonalizedFeedPrepare.jobs.last["args"].first.symbolize_keys
+
+    freeze_time 3.seconds.from_now
+    2.times { Jobs::PersonalizedFeedPrepare.new.execute(args) }
+
+    get "/personalized.json"
+    expect(response.parsed_body.dig("topic_list", "personalized_feed_status")).to eq(
+      "preparation_status" => "ready",
+      "prepared_at" => Time.current.to_i,
+    )
+    get "/personalized.json", params: { snapshot: topics.first["personalized_snapshot"] }
+    expect(response.parsed_body.fetch("topic_list")).not_to have_key("personalized_feed_status")
+    metrics = PersonalizedFeed::Feed::Metrics.summary
+    expect(metrics).to include(visits: 3, pending_visits: 2, pending_ready: 2, ready_visits: 1)
+    expect(metrics[:timings][:wait]).to include(samples: 2, p95_ms: 5000)
+    expect(metrics[:timings][:queue]).to include(samples: 1, p95_ms: 5000)
+  end
+
+  it "counts a completed preparation with no activity separately from a pending or empty visit" do
+    get "/personalized.json"
+    args = Jobs::PersonalizedFeedPrepare.jobs.last["args"].first.symbolize_keys
+    Jobs::PersonalizedFeedPrepare.new.execute(args)
+    get "/personalized.json"
+    expect(
+      response.parsed_body.dig("topic_list", "personalized_feed_status", "preparation_status"),
+    ).to eq("no_history")
+    expect(PersonalizedFeed::Feed::Metrics.summary).to include(
+      visits: 2,
+      pending_visits: 1,
+      pending_no_history: 1,
+      pending_ready: 0,
+      empty_first_pages: 2,
+      no_history_visits: 1,
     )
   end
 
@@ -62,7 +163,7 @@ RSpec.describe "Activity-based personalized topic list" do
       muted = Fabricate(:topic_with_op)
       dismissed = Fabricate(:topic_with_op)
       PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
-      PersonalizedFeed::Semantic::Neighbors.stubs(:call).returns([replacement.id])
+      semantic_provider.stubs(:call).returns([replacement.id])
       TopicUser.create!(user:, topic:, total_msecs_viewed: 30_000, last_visited_at: Time.current)
       store_inventory(
         user.id,
@@ -86,7 +187,7 @@ RSpec.describe "Activity-based personalized topic list" do
       expect(topics.map { |row| row["id"] }).to eq([related.id])
       expect(topics.first).to include(
         "id" => related.id,
-        "personalized_reasons" => [{ "kind" => "semantic" }],
+        "personalized_reasons" => [{ "kind" => "semantic", "seed_title" => topic.title }],
       )
       first_page = topics
       snapshot = topics.first["personalized_snapshot"]
@@ -101,7 +202,7 @@ RSpec.describe "Activity-based personalized topic list" do
       expect(response.status).to eq(200)
       expect(topics.first).to include(
         "id" => replacement.id,
-        "personalized_reasons" => [{ "kind" => "semantic" }],
+        "personalized_reasons" => [{ "kind" => "semantic", "seed_title" => topic.title }],
       )
     end
   end
@@ -122,7 +223,9 @@ RSpec.describe "Activity-based personalized topic list" do
         user.id,
         {
           candidates:
-            [topic, recent, archive].map { |candidate| { topic_id: candidate.id, score: 1.0 } },
+            [topic, recent, archive].map do |candidate|
+              { topic_id: candidate.id, score: 1.0, seed_id: seed.id }
+            end,
           prepared_at: 8.days.ago.to_i,
         },
       )
@@ -163,7 +266,10 @@ RSpec.describe "Activity-based personalized topic list" do
         TopicHotScore.create!(topic: fill, score: 10 - index)
       end
       PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
-      store_inventory(user.id, { candidates: [{ topic_id: archive.id, score: 1.0 }] })
+      store_inventory(
+        user.id,
+        { candidates: [{ topic_id: archive.id, score: 1.0, seed_id: seed.id }] },
+      )
 
       get "/personalized.json"
 
@@ -181,7 +287,9 @@ RSpec.describe "Activity-based personalized topic list" do
         user.id,
         {
           candidates:
-            ([topic] + aged_topics).map { |candidate| { topic_id: candidate.id, score: 1.0 } },
+            ([topic] + aged_topics).map do |candidate|
+              { topic_id: candidate.id, score: 1.0, seed_id: seed.id }
+            end,
         },
       )
 
@@ -280,10 +388,127 @@ RSpec.describe "Activity-based personalized topic list" do
 
   it "rechecks permission after a snapshot is created" do
     PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
-    store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0 }] })
+    store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0, seed_id: seed.id }] })
     snapshot = PersonalizedFeed::Feed::Snapshot.fetch(user)
     topic.update!(category: Fabricate(:private_category, group: Fabricate(:group)))
     get "/personalized.json", params: { snapshot: snapshot[:token] }
+    expect(topics).to be_empty
+  end
+
+  it "rechecks each explanation without disclosing the title of a restricted or muted seed" do
+    seed.update!(title: "Original private recording techniques")
+    other = Fabricate(:topic_with_op, title: "Choosing a microphone cable")
+    signals = [
+      { kind: "semantic", seed_id: seed.id, strength: 1.0 },
+      { kind: "collaborative", seed_id: other.id, strength: 0.5 },
+    ]
+    store_inventory(user.id, candidates: [{ topic_id: topic.id, score: 1.5, signals: }])
+    get "/personalized.json"
+    expect(topics.first["personalized_reasons"].first).to include("seed_title" => seed.title)
+    snapshot = topics.first["personalized_snapshot"]
+    seed.update!(category: Fabricate(:private_category, group: Fabricate(:group)))
+    get "/personalized.json", params: { snapshot: }
+    expect(topics.first["personalized_reasons"]).to eq(
+      [{ "kind" => "collaborative", "seed_title" => other.title }],
+    )
+    expect(response.body).not_to include(seed.title)
+    TopicUser.change(user.id, other.id, notification_level: TopicUser.notification_levels[:muted])
+    get "/personalized.json", params: { snapshot: }
+    expect(topics).to be_empty
+    expect(response.body).not_to include(other.title)
+  end
+
+  it "applies new category and tag mutes to candidates and their explanations on an open list" do
+    SiteSetting.tagging_enabled = true
+    SiteSetting.remove_muted_tags_from_latest = "always"
+    muted_category = Fabricate(:category)
+    muted_tag = Fabricate(:tag)
+    topic.update!(category: muted_category)
+    other_seed = Fabricate(:topic_with_op)
+    other_seed.tags << muted_tag
+    other_topic = Fabricate(:topic_with_op)
+    store_inventory(
+      user.id,
+      candidates: [
+        { topic_id: topic.id, seed_id: seed.id, score: 1.0 },
+        { topic_id: other_topic.id, seed_id: other_seed.id, score: 0.8 },
+      ],
+    )
+    get "/personalized.json"
+    expect(topics.pluck("id")).to contain_exactly(topic.id, other_topic.id)
+    snapshot = topics.first.fetch("personalized_snapshot")
+
+    CategoryUser.set_notification_level_for_category(
+      user,
+      CategoryUser.notification_levels[:muted],
+      muted_category.id,
+    )
+    TagUser.change(user.id, muted_tag.id, TagUser.notification_levels[:muted])
+    get "/personalized.json", params: { snapshot: }
+    expect(topics).to be_empty
+    expect(response.body).not_to include(other_seed.title)
+  end
+
+  it "rechecks site exclusions on both sides before serving a saved ranking" do
+    SiteSetting.tagging_enabled = true
+    restricted_tag = Fabricate(:tag)
+    seed.tags << restricted_tag
+    category = Fabricate(:category)
+    other_topic = Fabricate(:topic_with_op, category:)
+    other_seed = Fabricate(:topic_with_op)
+    store_inventory(
+      user.id,
+      candidates: [
+        { topic_id: topic.id, seed_id: seed.id, score: 1.0 },
+        { topic_id: other_topic.id, seed_id: other_seed.id, score: 0.8 },
+      ],
+    )
+    get "/personalized.json"
+    expect(topics.pluck("id")).to contain_exactly(topic.id, other_topic.id)
+    snapshot = topics.first.fetch("personalized_snapshot")
+
+    SiteSetting.personalized_feed_excluded_categories = category.id.to_s
+    SiteSetting.personalized_feed_excluded_tags = restricted_tag.name
+    get "/personalized.json", params: { snapshot: }
+    expect(topics).to be_empty
+    expect(response.body).not_to include(seed.title)
+  end
+
+  it "respects active author ignores on both sides of a recommendation, including existing pages" do
+    store_inventory(user.id, candidates: [{ topic_id: topic.id, seed_id: seed.id, score: 1.0 }])
+    get "/personalized.json"
+    snapshot = topics.first["personalized_snapshot"]
+
+    ignore = IgnoredUser.create!(user:, ignored_user: topic.user, expiring_at: 1.day.from_now)
+    get "/personalized.json", params: { snapshot: }
+    expect(topics).to be_empty
+
+    ignore.update!(ignored_user: seed.user)
+    get "/personalized.json", params: { snapshot: }
+    expect(topics).to be_empty
+    expect(response.body).not_to include(seed.title)
+
+    ignore.update!(expiring_at: 1.day.ago)
+    get "/personalized.json", params: { snapshot: }
+    expect(topics.pluck("id")).to eq([topic.id])
+  end
+
+  it "never promotes shared drafts from a public category" do
+    SharedDraft.create!(topic:, category: topic.category)
+    TopicHotScore.create!(topic:, score: 10)
+    PersonalizedFeed::Feedback.create!(user:, topic:, affinity: 1)
+    get "/personalized.json"
+    expect(topics).to be_empty
+    expect(PersonalizedFeed::Activity::Seeds.call(user)).to be_empty
+  end
+
+  it "cannot opt a muted discussion back into a feed through topic-list filters" do
+    store_inventory(user.id, candidates: [{ topic_id: topic.id, seed_id: seed.id, score: 1.0 }])
+    get "/personalized.json"
+    token = topics.first["personalized_snapshot"]
+    TopicUser.change(user.id, topic.id, notification_level: TopicUser.notification_levels[:muted])
+    get "/personalized.json", params: { snapshot: token, state: "muted" }
+    expect(response.status).to eq(200)
     expect(topics).to be_empty
   end
 
@@ -301,7 +526,7 @@ RSpec.describe "Activity-based personalized topic list" do
 
   it "records only issued exposures, idempotently, without learning from them" do
     PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
-    store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0 }] })
+    store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0, seed_id: seed.id }] })
     get "/personalized.json"
     snapshot = topics.first["personalized_snapshot"]
     payload = { events: [{ topic_id: topic.id, snapshot:, kind: "exposed" }] }
@@ -321,9 +546,111 @@ RSpec.describe "Activity-based personalized topic list" do
     expect(PersonalizedFeed::Feed::Metrics.summary[:opened]).to eq(1)
   end
 
+  it "attributes an issued open through real topic timings without counting idle or invalid time" do
+    user.update_column(:created_at, 1.day.ago)
+    store_inventory(user.id, candidates: [{ topic_id: topic.id, seed_id: seed.id, score: 1.0 }])
+    get "/personalized.json"
+    event = {
+      topic_id: topic.id,
+      kind: "opened",
+      snapshot: topics.first.fetch("personalized_snapshot"),
+    }
+    post "/personalized-feed/events.json", params: { events: [event] }
+    expect(response.status).to eq(204)
+
+    post "/topics/timings.json",
+         params: {
+           topic_id: topic.id,
+           topic_time: 60_000,
+           timings: {
+             1 => 8_000,
+             900 => 60_000,
+           },
+         }
+    expect(response.status).to eq(200)
+    expect(TopicUser.find_by(user:, topic:).last_read_post_number).to eq(1)
+    expect(PersonalizedFeed::Feed::Metrics.summary[:discovery_reads]).to eq(0)
+    2.times do
+      post "/topics/timings.json",
+           params: {
+             topic_id: topic.id,
+             topic_time: 22_000,
+             timings: {
+               1 => 22_000,
+             },
+           }
+      expect(response.status).to eq(200)
+    end
+    expect(PersonalizedFeed::Feed::Metrics.summary).to include(
+      discovery_opens: 1,
+      personalized_reads: 1,
+      discovery_reads: 1,
+      discovery_readers: 1,
+    )
+  end
+
+  it "expedites one first interest after an empty preparation and coalesces further edits" do
+    freeze_time
+    PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("unavailable")
+    get "/personalized.json"
+    worker = Jobs::PersonalizedFeedPrepare.new
+    jobs = Jobs::PersonalizedFeedPrepare.jobs
+    worker.execute(jobs.first["args"].first.symbolize_keys)
+    expect(PersonalizedFeed::Feed::Status.call(user)[:preparation_status]).to eq("no_history")
+
+    expect do
+      put "/personalized-feed/feedback/#{seed.id}.json", params: { mode: "more" }
+    end.to change { jobs.size }.by(1)
+    expect(PersonalizedFeed::Feed::Status.call(user)[:preparation_status]).to eq("pending")
+    worker.execute(jobs.last["args"].first.symbolize_keys)
+    expect(PersonalizedFeed::Feed::Status.call(user)[:preparation_status]).to eq("no_matches")
+
+    expect do
+      put "/personalized-feed/feedback/#{topic.id}.json", params: { mode: "more" }
+    end.not_to change { jobs.size }
+    expect(Jobs::PersonalizedFeedAfterFeedback.jobs.size).to eq(1)
+  end
+
+  it "replaces obsolete first jobs and prepares the final feedback once at the floor" do
+    freeze_time
+    PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("unavailable")
+    category = Fabricate(:category)
+    seed.update!(category:)
+    topic.update!(category:)
+    get "/personalized.json"
+    obsolete = Jobs::PersonalizedFeedPrepare.jobs.first["args"].first.symbolize_keys
+
+    put "/personalized-feed/feedback/#{seed.id}.json", params: { mode: "more" }
+    expect(Jobs::PersonalizedFeedPrepare.jobs.size).to eq(2)
+    Jobs::PersonalizedFeedPrepare.new.execute(obsolete)
+    expect(PersonalizedFeed::Feed::Prepare.inventory(user)).to be_nil
+    Jobs::PersonalizedFeedPrepare.new.execute(
+      Jobs::PersonalizedFeedPrepare.jobs.last["args"].first.symbolize_keys,
+    )
+    expect(PersonalizedFeed::Feed::Status.call(user)[:preparation_status]).to eq("ready")
+
+    put "/personalized-feed/feedback/#{seed.id}.json", params: { mode: "exclude_seed" }
+    put "/personalized-feed/feedback/#{seed.id}.json", params: { mode: "restore_seed" }
+    put "/personalized-feed/feedback/#{seed.id}.json", params: { mode: "automatic" }
+    expect(Jobs::PersonalizedFeedPrepare.jobs.size).to eq(2)
+    expect(Jobs::PersonalizedFeedAfterFeedback.jobs.size).to eq(1)
+    deferred = Jobs::PersonalizedFeedAfterFeedback.jobs.first
+    expect(deferred["at"]).to eq(5.minutes.from_now.to_f)
+    freeze_time(5.minutes.from_now)
+    2.times do
+      Jobs::PersonalizedFeedAfterFeedback.new.execute(deferred["args"].first.symbolize_keys)
+    end
+    expect(Jobs::PersonalizedFeedPrepare.jobs.size).to eq(3)
+    Jobs::PersonalizedFeedPrepare.new.execute(
+      Jobs::PersonalizedFeedPrepare.jobs.last["args"].first.symbolize_keys,
+    )
+    expect(PersonalizedFeed::Feed::Status.call(user)[:preparation_status]).to eq("no_history")
+    expect(PersonalizedFeed::UserState.find_by(user:).preparation_needed).to eq(false)
+  end
+
   it "dismisses a topic across every source and supports undo" do
     PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
-    store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0 }] })
+    store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0, seed_id: seed.id }] })
     put "/personalized-feed/feedback/#{topic.id}.json", params: { mode: "dismiss" }
     expect(response.status).to eq(200)
     get "/personalized.json"
@@ -331,6 +658,38 @@ RSpec.describe "Activity-based personalized topic list" do
     put "/personalized-feed/feedback/#{topic.id}.json", params: { mode: "undo" }
     get "/personalized.json"
     expect(topics.map { |t| t["id"] }).to include(topic.id)
+  end
+
+  it "only counts changes to explicit choices, including independent resets" do
+    %w[
+      automatic
+      undo
+      restore_seed
+      more
+      more
+      less
+      less
+      dismiss
+      automatic
+      undo
+      exclude_seed
+      restore_seed
+    ].each do |mode|
+      put "/personalized-feed/feedback/#{topic.id}.json", params: { mode: }
+      expect(response.status).to eq(200)
+    end
+    expect(PersonalizedFeed::Feed::Metrics.summary).to include(
+      feedback_more: 1,
+      feedback_less: 1,
+      feedback_dismiss: 1,
+      feedback_automatic: 1,
+      feedback_undo: 1,
+      feedback_exclude_seed: 1,
+      feedback_restore_seed: 1,
+    )
+    get "/personalized-feed/preferences.json"
+    expect(response.parsed_body["choices"]).to be_empty
+    expect(PersonalizedFeed::Feedback.where(user:, topic:)).not_to exist
   end
 
   it "does not accept feedback on private topics" do
@@ -345,7 +704,7 @@ RSpec.describe "Activity-based personalized topic list" do
     user.save_custom_fields
     Discourse.redis.hset(PersonalizedFeed::State.key(user.id), "enabled", "0")
     PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
-    store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0 }] })
+    store_inventory(user.id, { candidates: [{ topic_id: topic.id, score: 1.0, seed_id: seed.id }] })
 
     get "/personalized.json"
 
@@ -379,7 +738,8 @@ RSpec.describe "Activity-based personalized topic list" do
     expect(feedback.affinity).to eq(1)
     expect(feedback.excluded_seed).to eq(true)
     get "/personalized-feed/preferences.json"
-    expect(response.parsed_body["seeds"].first["excluded"]).to eq(true)
+    expect(response.parsed_body["seeds"]).to be_empty
+    expect(response.parsed_body["choices"].first["excluded"]).to eq(true)
     put "/personalized-feed/feedback/#{topic.id}.json", params: { mode: "automatic" }
     expect(feedback.reload.affinity).to eq(0)
   end
@@ -396,7 +756,11 @@ RSpec.describe "Activity-based personalized topic list" do
     related = Fabricate(:topic_with_op)
     PersonalizedFeed::Feed::Build
       .stubs(:call)
-      .yields([muted.id, private_topic.id, dismissed.id, topic.id, related.id])
+      .yields(
+        [muted.id, private_topic.id, dismissed.id, topic.id, related.id],
+        nil,
+        PersonalizedFeed::Feed::Retrieval.model_key,
+      )
       .returns(
         ranked(muted, private_topic, dismissed) + [{ topic_id: exploration.id, source: "fresh" }] +
           ranked(topic, related),
@@ -417,7 +781,11 @@ RSpec.describe "Activity-based personalized topic list" do
     )
     PersonalizedFeed::Feed::Build
       .stubs(:call)
-      .yields([muted.id, private_topic.id, dismissed.id])
+      .yields(
+        [muted.id, private_topic.id, dismissed.id],
+        nil,
+        PersonalizedFeed::Feed::Retrieval.model_key,
+      )
       .returns(ranked(muted, private_topic, dismissed))
     get "/personalized.json"
     expect(topics).to be_empty
@@ -436,7 +804,7 @@ RSpec.describe "Activity-based personalized topic list" do
       user.id,
       {
         candidates: [{ topic_id: related.id, score: 0.01, seed_id: topic.id }],
-        model: "test-model",
+        model: PersonalizedFeed::Feed::Retrieval.model_key,
         prepared_at: Time.current.to_i,
       },
     )

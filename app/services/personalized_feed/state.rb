@@ -8,16 +8,27 @@ module PersonalizedFeed
     PENDING_LIMIT = 64
     EXPOSURE_LIMIT = 200
     SNAPSHOT_LIMIT = 3
-    TRANSIENT_TTLS = { "snapshots" => 30.minutes, "exposures" => 7.days }.freeze
+    OPEN_LIMIT = 32
+    TRANSIENT_TTLS = {
+      "snapshots" => 30.minutes,
+      "exposures" => 7.days,
+      "opens" => 30.minutes,
+    }.freeze
 
     def self.transient_key(user_id, field)
+      # Earlier workers expect integer event flags. Keep their active lists
+      # separate while a rolling deployment has both payload formats in use.
+      field = "snapshots_v2" if field == "snapshots"
       "#{key(user_id)}:#{field}"
     end
 
     def self.clear(user_id)
       Discourse.redis.del(
         key(user_id),
-        *(%w[pending batch] + TRANSIENT_TTLS.keys).map { |field| transient_key(user_id, field) },
+        "#{key(user_id)}:snapshots",
+        *(
+          %w[pending batch feedback_refresh first_interest rankings] + TRANSIENT_TTLS.keys
+        ).map { |field| transient_key(user_id, field) },
       )
       clear_legacy(user_id)
     end
@@ -75,8 +86,13 @@ module PersonalizedFeed
     LUA
     INVALIDATE = DiscourseRedis::EvalHelper.new <<~LUA
       redis.call('hset', KEYS[1], 'revision', ARGV[1])
-      redis.call('hdel', KEYS[1], 'queued_until')
-      redis.call('del', KEYS[2])
+      -- A superseded request must not throttle its replacement. Preserve
+      -- the floor after successful preparation, even if its pool is cleared.
+      if tonumber(ARGV[3]) <= tonumber(ARGV[4]) then
+        redis.call('hdel', KEYS[1], 'requested_model', 'requested_at')
+      end
+      redis.call('hdel', KEYS[1], 'queued_until', 'queue_token', 'preparation_error')
+      redis.call('del', KEYS[2], KEYS[3])
       redis.call('expire', KEYS[1], ARGV[2])
     LUA
     CAPTURE = DiscourseRedis::EvalHelper.new <<~LUA
@@ -120,14 +136,28 @@ module PersonalizedFeed
       end
     end
 
-    def self.invalidate(user_id, retain_inventory: false)
+    def self.invalidate(user_id, retain_inventory: false, new_interest: false)
       User.transaction do
         return unless User.lock.find_by(id: user_id)
         durable = UserState.for_update(user_id)
         durable.generation = SecureRandom.hex(16)
         durable.preparation_token = ""
         durable.preparation_needed = true
-        durable.alternate_inventory = {}
+        # Let a new reader start immediately if an empty first preparation
+        # finished before they chose a topic. Don't reset the floor repeatedly
+        # when there are still no matches after their first choice.
+        if new_interest && durable.prepared_at &&
+             durable.prepared_at > Feed::Prepare::INTERVAL.ago && durable.profile.empty? &&
+             durable.candidates.empty? &&
+             Discourse.redis.set(
+               transient_key(user_id, "first_interest"),
+               "1",
+               nx: true,
+               ex: Feed::Prepare::INTERVAL.to_i,
+             )
+          durable.prepared_at = nil
+          retain_inventory = false
+        end
         unless retain_inventory
           durable.candidates = []
           durable.inventory_expires_at = nil
@@ -136,10 +166,19 @@ module PersonalizedFeed
         durable.save!
         execute(
           INVALIDATE,
-          [key(user_id), transient_key(user_id, "snapshots")],
-          [SecureRandom.hex(16), TTL.to_i],
+          [key(user_id), transient_key(user_id, "snapshots"), transient_key(user_id, "rankings")],
+          [
+            SecureRandom.hex(16),
+            TTL.to_i,
+            durable.prepared_at.to_i,
+            Feed::Prepare::INTERVAL.ago.to_i,
+          ],
         )
       end
+    end
+
+    def self.notify(user)
+      MessageBus.publish("/personalized-feed/#{user.id}", {}, user_ids: [user.id])
     end
 
     def self.processing_enabled?(user_id)

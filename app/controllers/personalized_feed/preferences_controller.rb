@@ -6,30 +6,23 @@ module PersonalizedFeed
     before_action :ensure_feed_access
 
     def index
-      excluded_ids = Feedback.where(user_id: current_user.id, excluded_seed: true).pluck(:topic_id)
-      seeds = Activity::Seeds.call(current_user)
-      topics =
-        TopicScope
-          .eligible
-          .where(id: seeds.map { |s| s[:topic_id] } + excluded_ids)
-          .secured(guardian)
-          .pluck(:id, :title)
-      render json:
-               Feed::Status.call(current_user).merge(
-                 {
-                   seeds:
-                     topics.map do |id, title|
-                       { id:, title:, excluded: excluded_ids.include?(id) }
-                     end,
-                   embeddings_available: !!Semantic::Neighbors.available?,
-                 },
-               )
+      offset = Integer(params.fetch(:offset, 0).to_s, 10, exception: false)
+      raise Discourse::InvalidParameters.new(:offset) unless offset && offset.between?(0, 2**31 - 1)
+      render json: Feed::Preferences.call(current_user, offset:)
     end
 
-    def update
-      RateLimiter.new(current_user, "personalized-feed-method", 20, 1.minute).performed!
-      Feed::Source.select(current_user, params.require(:method))
-      render json: Feed::Status.call(current_user)
+    def interests
+      # The endpoint already requires login. Honor the search permission where core exposes it.
+      raise Discourse::InvalidAccess if guardian.respond_to?(:can_search?) && !guardian.can_search?
+      term = params[:q]
+      if !term.is_a?(String) || term.include?("\u0000") ||
+           !term.strip.length.between?(SiteSetting.min_search_term_length, 100)
+        raise Discourse::InvalidParameters.new(:q)
+      end
+      RateLimiter.new(current_user, "personalized-feed-interests", 30, 1.minute).performed!
+      render json: { topics: Feed::Preferences.search(current_user, term.strip) }
+    rescue ActiveRecord::QueryCanceled
+      render json: failed_json, status: :service_unavailable
     end
 
     def status

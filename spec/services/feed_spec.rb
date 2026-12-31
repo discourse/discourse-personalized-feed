@@ -3,6 +3,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
   fab!(:user) { Fabricate(:user, refresh_auto_groups: true) }
   fab!(:seed, :topic_with_op)
   fab!(:related, :topic_with_op)
+  fab!(:other_seed, :topic_with_op)
   before do
     freeze_time
     PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("test-model")
@@ -13,12 +14,12 @@ RSpec.describe PersonalizedFeed::Feed::Build do
 
   it "prepares semantic neighbors in a job and never retrieves vectors in a feed request" do
     PersonalizedFeed::Activity::Seeds.stubs(:call).returns([{ topic_id: seed.id, weight: 1.0 }])
-    PersonalizedFeed::Semantic::Neighbors.expects(:call).with(seed).once.returns([related.id])
-    PersonalizedFeed::Semantic::Neighbors.stubs(:call).with(seed, mode: :archive).returns([])
+    semantic_provider.expects(:call).with(seed).once.returns([related.id])
+    semantic_provider.stubs(:call).with(seed, mode: :archive).returns([])
     PersonalizedFeed::Feed::Prepare.call(user)
     rows = described_class.call(user)
     expect(rows.first[:topic_id]).to eq(related.id)
-    expect(rows.first[:source]).to eq("semantic")
+    expect(rows.first[:source]).to eq("personalized")
   end
 
   it "discounts exhausted topics and recovers when new replies arrive" do
@@ -26,7 +27,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
       user.id,
       {
         candidates: [{ topic_id: related.id, score: 1.0, seed_id: seed.id }],
-        model: PersonalizedFeed::Semantic::Neighbors.model_key,
+        model: PersonalizedFeed::Feed::Retrieval.model_key,
       },
     )
     before_score = described_class.call(user).find { |r| r[:topic_id] == related.id }[:score]
@@ -34,9 +35,9 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     read_score = described_class.call(user).find { |r| r[:topic_id] == related.id }[:score]
     expect(read_score).to be < before_score
     related.update!(highest_post_number: related.highest_post_number + 1)
-    expect(described_class.call(user).find { |r| r[:topic_id] == related.id }[:score]).to eq(
-      before_score,
-    )
+    continuing = described_class.call(user).find { |row| row[:topic_id] == related.id }
+    expect(continuing[:score]).to be_between(read_score, before_score).exclusive
+    expect(continuing[:read_state]).to eq(:continuing)
   end
 
   it "decays relevance by last-post age while allowing stronger month-old matches to win" do
@@ -68,7 +69,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     )
     base = described_class.call(user).find { |r| r[:topic_id] == related.id }[:score]
     snapshot = PersonalizedFeed::Feed::Snapshot.fetch(user)
-    PersonalizedFeed::Feed::Snapshot.issue(user.id, snapshot[:token], [related.id])
+    PersonalizedFeed::Feed::Snapshot.issue(user.id, snapshot, [related.id])
     expect(described_class.call(user).find { |r| r[:topic_id] == related.id }[:score]).to eq(base)
     PersonalizedFeed::Feed::Snapshot.events(
       user.id,
@@ -80,7 +81,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
   it "does not publish an in-flight preparation after invalidation" do
     PersonalizedFeed::Activity::Seeds.stubs(:call).returns([{ topic_id: seed.id, weight: 1.0 }])
     old_revision = PersonalizedFeed::State.version(user.id)
-    PersonalizedFeed::Semantic::Neighbors
+    semantic_provider
       .stubs(:call)
       .with do
         PersonalizedFeed::State.invalidate(user.id)
@@ -90,16 +91,15 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     PersonalizedFeed::Feed::Prepare.call(user)
     expect(PersonalizedFeed::State.version(user.id)).not_to eq(old_revision)
     expect(PersonalizedFeed::Feed::Prepare.inventory(user)).to be_nil
-    expect(described_class.call(user).none? { |r| r[:source] == "semantic" }).to eq(true)
+    expect(described_class.call(user).none? { |r| r[:source] == "personalized" }).to eq(true)
   end
 
-  it "discards an in-flight semantic preparation when the site default changes its source" do
-    collaborative_group = Fabricate(:group)
+  it "discards an in-flight preparation when the embedding model changes" do
     PersonalizedFeed::Feedback.create!(user:, topic: seed, affinity: 1)
-    PersonalizedFeed::Semantic::Neighbors
+    semantic_provider
       .stubs(:call)
       .with do
-        SiteSetting.personalized_feed_default_method = "collaborative"
+        PersonalizedFeed::Semantic::Neighbors.stubs(:model_key).returns("updated-model")
         true
       end
       .returns([related.id])
@@ -117,7 +117,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
       user.id,
       {
         candidates: [{ topic_id: related.id, score: 1.0, seed_id: seed.id }],
-        model: PersonalizedFeed::Semantic::Neighbors.model_key,
+        model: PersonalizedFeed::Feed::Retrieval.model_key,
         prepared_at: Time.current.to_i,
       },
     )
@@ -128,12 +128,13 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     expect { rows = described_class.call(user) }.to change {
       Jobs::PersonalizedFeedPrepare.jobs.size
     }.by(1)
-    expect(rows.find { |row| row[:topic_id] == related.id }[:source]).to eq("semantic")
+    expect(rows.find { |row| row[:topic_id] == related.id }[:source]).to eq("personalized")
     expect { described_class.call(user) }.not_to change { Jobs::PersonalizedFeedPrepare.jobs.size }
   end
 
   it "removes excluded positive and negative seed influence from an eight-day-old pool" do
     negative = Fabricate(:topic_with_op)
+    PersonalizedFeed::Feedback.create!(user:, topic: negative, affinity: -1)
     store_inventory(
       user.id,
       {
@@ -144,29 +145,44 @@ RSpec.describe PersonalizedFeed::Feed::Build do
             seed_id: seed.id,
             penalty: 0.7,
             penalty_seed_id: negative.id,
+            penalty_kind: "semantic",
           },
         ],
-        model: PersonalizedFeed::Semantic::Neighbors.model_key,
+        model: PersonalizedFeed::Feed::Retrieval.model_key,
         prepared_at: 8.days.ago.to_i,
       },
     )
     original = described_class.call(user).find { |row| row[:topic_id] == related.id }
-    PersonalizedFeed::Feedback.create!(user:, topic: negative, excluded_seed: true)
+    PersonalizedFeed::Feedback.find_by!(user:, topic: negative).update!(excluded_seed: true)
     without_penalty = described_class.call(user).find { |row| row[:topic_id] == related.id }
     expect(without_penalty[:score]).to be > original[:score]
     PersonalizedFeed::Feedback.create!(user:, topic: seed, dismissed: true)
     expect(described_class.call(user)).to be_empty
   end
 
+  it "drops unrecognized or missing signal types before scoring and explaining rows" do
+    signals = [nil, "unknown"].map { |kind| { seed_id: seed.id, kind:, strength: 1.0 } }
+    store_inventory(user.id, candidates: [{ topic_id: related.id, score: 2.0, signals: }])
+
+    expect(described_class.call(user)).to be_empty
+  end
+
   it "never adds penalty-only candidates to the pool" do
     negative = Fabricate(:topic_with_op)
+    PersonalizedFeed::Feedback.create!(user:, topic: negative, affinity: -1)
     store_inventory(
       user.id,
       {
         candidates: [
-          { topic_id: related.id, score: 0.0, penalty: 0.7, penalty_seed_id: negative.id },
+          {
+            topic_id: related.id,
+            score: 0.0,
+            penalty: 0.7,
+            penalty_seed_id: negative.id,
+            penalty_kind: "semantic",
+          },
         ],
-        model: PersonalizedFeed::Semantic::Neighbors.model_key,
+        model: PersonalizedFeed::Feed::Retrieval.model_key,
         prepared_at: Time.current.to_i,
       },
     )
@@ -179,6 +195,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
 
   it "still penalizes a candidate that qualifies through the fresh pool" do
     negative = Fabricate(:topic_with_op)
+    PersonalizedFeed::Feedback.create!(user:, topic: negative, affinity: -1)
     matches = Fabricate.times(10, :topic_with_op, last_posted_at: 1.day.ago)
     related.update!(last_posted_at: 1.minute.from_now)
     personal_candidates =
@@ -186,8 +203,16 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     inventory = {
       candidates:
         personal_candidates +
-          [{ topic_id: related.id, score: 0.0, penalty: 0.7, penalty_seed_id: negative.id }],
-      model: PersonalizedFeed::Semantic::Neighbors.model_key,
+          [
+            {
+              topic_id: related.id,
+              score: 0.0,
+              penalty: 0.7,
+              penalty_seed_id: negative.id,
+              penalty_kind: "semantic",
+            },
+          ],
+      model: PersonalizedFeed::Feed::Retrieval.model_key,
       prepared_at: Time.current.to_i,
     }
     store_inventory(user.id, inventory)
@@ -212,7 +237,7 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     state = PersonalizedFeed::UserState.find_by(user:)
     expires_at = state.inventory_expires_at
     TopicUser.create!(user:, topic: seed, total_msecs_viewed: 30_000, last_visited_at: Time.current)
-    PersonalizedFeed::Semantic::Neighbors.stubs(:call).raises(StandardError, "retrieval failed")
+    semantic_provider.stubs(:call).raises(StandardError, "retrieval failed")
 
     expect { PersonalizedFeed::Feed::Prepare.call(user) }.to raise_error(
       StandardError,
@@ -220,14 +245,14 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     )
 
     rows = described_class.call(user)
-    expect(rows.find { |row| row[:topic_id] == related.id }[:source]).to eq("semantic")
+    expect(rows.find { |row| row[:topic_id] == related.id }[:source]).to eq("personalized")
     expect(state.reload.inventory_expires_at).to eq_time(expires_at)
   end
 
   it "keeps the displayed snapshot stable until the next visit after preparation" do
     inventory = {
       candidates: [{ topic_id: related.id, score: 1.0, seed_id: seed.id }],
-      model: PersonalizedFeed::Semantic::Neighbors.model_key,
+      model: PersonalizedFeed::Feed::Retrieval.model_key,
       prepared_at: Time.current.to_i,
     }
     store_inventory(user.id, inventory)
@@ -249,9 +274,12 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     store_inventory(user.id, { candidates: [] })
     expect(described_class.call(user)).to eq([popular])
 
-    store_inventory(user.id, { candidates: [{ topic_id: seed.id, score: 0.1 }] })
+    store_inventory(
+      user.id,
+      { candidates: [{ topic_id: seed.id, score: 0.1, seed_id: other_seed.id }] },
+    )
     expect(described_class.call(user).map { |row| row.slice(:topic_id, :source) }).to eq(
-      [{ topic_id: seed.id, source: "semantic" }, popular],
+      [{ topic_id: seed.id, source: "personalized" }, popular],
     )
   end
 
@@ -259,7 +287,12 @@ RSpec.describe PersonalizedFeed::Feed::Build do
     TopicHotScore.create!(topic: Fabricate(:topic_with_op), score: 1000)
     store_inventory(
       user.id,
-      { candidates: [seed, related].map { |topic| { topic_id: topic.id, score: 1.0 } } },
+      {
+        candidates:
+          [seed, related].map do |topic|
+            { topic_id: topic.id, score: 1.0, seed_id: other_seed.id }
+          end,
+      },
     )
 
     rows = nil
@@ -270,27 +303,36 @@ RSpec.describe PersonalizedFeed::Feed::Build do
 
   it "does not repeat a personal match in the popular fill" do
     TopicHotScore.create!(topic: related, score: 1000)
-    store_inventory(user.id, { candidates: [{ topic_id: related.id, score: 1.0 }] })
+    store_inventory(
+      user.id,
+      { candidates: [{ topic_id: related.id, score: 1.0, seed_id: other_seed.id }] },
+    )
 
     expect(described_class.call(user).map { |row| row.slice(:topic_id, :source) }).to eq(
-      [{ topic_id: related.id, source: "semantic" }],
+      [{ topic_id: related.id, source: "personalized" }],
     )
   end
 
-  it "inserts fresh exploration at most once per ten positions while personal matches remain" do
+  it "paces recent exploration between personal matches and never leads or ends with it" do
     matches = Fabricate.times(20, :topic_with_op)
     store_inventory(
       user.id,
-      { candidates: matches.map { |topic| { topic_id: topic.id, score: 1.0 } } },
+      {
+        candidates:
+          matches.map { |topic| { topic_id: topic.id, score: 1.0, seed_id: other_seed.id } },
+      },
     )
 
     rows = described_class.call(user)
 
     expect(
-      rows.select { |row| row[:source] == "semantic" }.map { |row| row[:topic_id] },
+      rows.select { |row| row[:source] == "personalized" }.map { |row| row[:topic_id] },
     ).to match_array(matches.map(&:id))
-    expect(rows.each_index.select { |index| rows[index][:source] == "fresh" }).to eq([9, 19])
-    expect(rows.last[:source]).to eq("semantic")
+    positions = rows.each_index.select { |index| rows[index][:source] == "fresh" }
+    expect(positions.first).to be_between(1, 9)
+    expect(positions.each_cons(2).map { |left, right| right - left }).to all(be_between(4, 10))
+    expect(rows.first[:source]).to eq("personalized")
+    expect(rows.last[:source]).to eq("personalized")
   end
 
   it "prepares a pool without recommendations again after five minutes instead of an hour" do

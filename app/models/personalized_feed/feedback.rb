@@ -4,6 +4,10 @@ module PersonalizedFeed
     self.table_name = "personalized_feed_feedback"
     belongs_to :user
     belongs_to :topic
+
+    def neutral?
+      !dismissed && !excluded_seed && affinity.zero?
+    end
   end
 end
 

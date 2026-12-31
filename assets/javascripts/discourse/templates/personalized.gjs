@@ -1,9 +1,7 @@
 import { on } from "@ember/modifier";
 import DNavigation from "discourse/components/d-navigation";
-import DSegmentedControl from "discourse/components/d-segmented-control";
 import Layout from "discourse/components/discovery/layout";
 import Topics from "discourse/components/discovery/topics";
-import DTooltip from "discourse/float-kit/components/d-tooltip";
 import bodyClass from "discourse/helpers/body-class";
 import getURL from "discourse/lib/get-url";
 import DButton from "discourse/ui-kit/d-button";
@@ -15,44 +13,22 @@ export default <template>
   {{bodyClass "personalized-feed-page"}}
   <Layout @model={{@controller.model}}>
     <:navigation>
-      <section class="navigation-container personalized-feed-navigation">
-        <DNavigation @model={{@controller.model}} @filterMode="personalized" />
+      <section class="personalized-feed-navigation">
+        <div class="navigation-container">
+          <DNavigation
+            @model={{@controller.model}}
+            @filterMode="personalized"
+          />
+        </div>
         <div class="personalized-feed-controls">
-          {{#if @controller.canChooseMethod}}
-            <DSegmentedControl
-              class="personalized-feed-method"
-              @items={{@controller.recommendationMethods}}
-              @label="personalized_feed.method.label"
-              @name="personalized-feed-method"
-              @onSelect={{@controller.selectMethod}}
-              @size="small"
-              @value={{@controller.recommendationMethod}}
-              disabled={{@controller.switchingMethod}}
-            />
-            <DTooltip
-              class="personalized-feed-method-help"
-              @content={{i18n "personalized_feed.method.description"}}
-              @icon="circle-info"
-            >
-              <:trigger>
-                <DButton
-                  class="btn-transparent personalized-feed-method-help__button"
-                  @ariaLabel="personalized_feed.method.about"
-                  @icon="circle-info"
-                />
-              </:trigger>
-            </DTooltip>
-          {{/if}}
-          {{#if @controller.canTuneFeed}}
-            <DButton
-              class="btn-transparent personalized-feed-tune"
-              @action={{@controller.tuneFeed}}
-              @ariaLabel="personalized_feed.tune"
-              @icon="sliders"
-              @label="personalized_feed.tune_short"
-              @title="personalized_feed.tune"
-            />
-          {{/if}}
+          <DButton
+            class="btn-transparent personalized-feed-tune"
+            @action={{@controller.tuneFeed}}
+            @ariaLabel="personalized_feed.tune"
+            @icon="sliders"
+            @label="personalized_feed.tune_short"
+            @title="personalized_feed.tune"
+          />
         </div>
       </section>
     </:navigation>
@@ -77,6 +53,12 @@ export default <template>
               @action={{@controller.showRecommendations}}
               @label="personalized_feed.fallback.show"
             />
+          {{else if @controller.needsInterest}}
+            <DButton
+              class="btn-default personalized-feed-fallback__start"
+              @action={{@controller.tuneFeed}}
+              @label="personalized_feed.choose_topic"
+            />
           {{else if @controller.canRetryPreparation}}
             <DButton
               class="btn-default personalized-feed-fallback__retry"
@@ -93,6 +75,7 @@ export default <template>
           class="personalized-feed-list"
           {{on "click" @controller.trackTopicClick capture=true}}
           {{on "auxclick" @controller.trackTopicClick capture=true}}
+          {{on "keydown" @controller.trackTopicClick capture=true}}
         >
           <Topics
             @model={{@controller.model}}
@@ -100,6 +83,18 @@ export default <template>
             @bulkSelectHelper={{@controller.bulkSelectHelper}}
           />
         </div>
+        {{#if @controller.model.personalizedFeedPageError}}
+          <div
+            class="alert alert-info personalized-feed-page-error"
+            role="status"
+          >
+            <span>{{i18n @controller.model.personalizedFeedPageError}}</span>
+            <DButton
+              @action={{@controller.showRecommendations}}
+              @label="personalized_feed.refresh"
+            />
+          </div>
+        {{/if}}
       {{else}}
         <section
           class="personalized-feed-preparation"
@@ -109,12 +104,23 @@ export default <template>
           <DConditionalLoadingSpinner @condition={{@controller.isPreparing}} />
           <DEmptyState
             @body={{i18n @controller.preparationDescription}}
-            @ctaHref={{getURL "/latest"}}
-            @ctaLabel={{i18n "personalized_feed.browse_latest"}}
+            @ctaAction={{if @controller.needsInterest @controller.tuneFeed}}
+            @ctaHref={{unless @controller.needsInterest (getURL "/latest")}}
+            @ctaLabel={{i18n
+              (if
+                @controller.needsInterest
+                "personalized_feed.choose_topic"
+                "personalized_feed.browse_latest"
+              )
+            }}
             @title={{i18n @controller.preparationTitle}}
           >
             <:tip>
-              {{#if @controller.canRetryPreparation}}
+              {{#if @controller.needsInterest}}
+                <a href={{getURL "/latest"}}>{{i18n
+                    "personalized_feed.browse_latest"
+                  }}</a>
+              {{else if @controller.canRetryPreparation}}
                 <DButton
                   class="btn-default personalized-feed-preparation__retry"
                   @action={{@controller.retryPreparation}}

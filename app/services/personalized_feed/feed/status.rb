@@ -4,37 +4,31 @@ module PersonalizedFeed
   module Feed
     class Status
       def self.call(user)
-        model = Source.key(user)
+        model = Retrieval.model_key
         inventory = Prepare.inventory(user, model:)
-        status =
-          if model == "unavailable"
-            "unavailable"
-          elsif inventory
-            candidates = Build.candidates(user, inventory)
-            positive_ids =
-              candidates.filter_map { |id, candidate| id if candidate[:score].to_f.positive? }
-            if TopicQuery.new(user).personalized_eligible_topics(positive_ids).exists?
-              "ready"
-            elsif Activity::Seeds.call(user).empty?
-              "no_history"
-            else
-              "no_matches"
-            end
-          else
-            failure = State.read(user.id, "preparation_error", {})
-            if failure[:revision] == State.version(user.id) && failure[:method] == model
-              "failed"
-            else
-              "pending"
-            end
-          end
-        {
-          recommendation_method: Source.kind(user),
-          can_choose_method: !!Source.choice_allowed?(user),
-          preparation_status: status,
-          prepared_at: inventory&.dig(:prepared_at),
-        }
+        ready = false
+        if inventory
+          scope = TopicQuery.new(user).personalized_eligible_topics
+          ready = Build.ready?(user, inventory, scope:)
+        end
+        for_list(user, inventory:, model:, ready:)
       end
+
+      def self.for_list(user, inventory:, model:, ready:)
+        status = ready ? "ready" : unavailable_reason(user, inventory, model)
+        { preparation_status: status, prepared_at: inventory&.dig(:prepared_at) }
+      end
+
+      def self.unavailable_reason(user, inventory, model)
+        failure = State.read(user.id, "preparation_error", {})
+        return "failed" if failure[:model] == model && failure[:revision] == State.version(user.id)
+        return "pending" unless inventory
+        queued, requested =
+          Discourse.redis.hmget(State.key(user.id), "queued_until", "requested_model")
+        return "pending" if requested == model && queued.to_i > Time.current.to_i
+        Activity::Seeds.call(user).empty? ? "no_history" : "no_matches"
+      end
+      private_class_method :unavailable_reason
     end
   end
 end

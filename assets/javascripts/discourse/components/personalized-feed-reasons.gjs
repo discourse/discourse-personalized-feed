@@ -8,11 +8,12 @@ import { popupAjaxError } from "discourse/lib/ajax-error";
 import DButton from "discourse/ui-kit/d-button";
 import DDropdownMenu from "discourse/ui-kit/d-dropdown-menu";
 import { i18n } from "discourse-i18n";
-import exposure from "../../modifiers/personalized-feed-exposure";
+import exposure from "../modifiers/personalized-feed-exposure";
 
 export default class PersonalizedFeedReasons extends Component {
   @service personalizedFeedTracker;
   @service router;
+  @service toasts;
 
   @tracked saving = false;
 
@@ -28,17 +29,20 @@ export default class PersonalizedFeedReasons extends Component {
   }
 
   get reason() {
-    const source = this.topic.personalized_reasons?.[0]?.kind;
-    const kind = [
-      "semantic",
-      "collaborative",
-      "fresh",
-      "followed",
-      "popular",
-    ].includes(source)
-      ? source
-      : "unknown";
-    return i18n(`personalized_feed.reasons.${kind}`);
+    const { kind, seed_title: title } =
+      this.topic.personalized_reasons?.[0] || {};
+    if (
+      title &&
+      ["semantic", "collaborative", "participants", "tag", "category"].includes(
+        kind
+      )
+    ) {
+      return i18n(`personalized_feed.reasons.${kind}`, { title });
+    }
+    if (["fresh", "followed", "popular"].includes(kind)) {
+      return i18n(`personalized_feed.reasons.${kind}`);
+    }
+    return i18n("personalized_feed.reasons.unknown");
   }
 
   @action
@@ -50,7 +54,15 @@ export default class PersonalizedFeedReasons extends Component {
     try {
       await this.personalizedFeedTracker.feedback(this.topic.id, mode, false);
       await closeMenu();
-      await this.router.refresh();
+      if (mode !== "dismiss") {
+        this.toasts.success({
+          duration: "short",
+          data: { message: i18n("personalized_feed.feedback_saved") },
+        });
+      }
+      if (this.router.currentRouteName === "personalized") {
+        await this.router.refresh();
+      }
     } catch (error) {
       popupAjaxError(error);
     } finally {
@@ -64,7 +76,11 @@ export default class PersonalizedFeedReasons extends Component {
         class="personalized-feed-reasons"
         data-pf-topic-id={{this.topic.id}}
         data-pf-snapshot={{this.topic.personalized_snapshot}}
-        {{exposure this.personalizedFeedTracker this.topic}}
+        {{exposure
+          this.personalizedFeedTracker
+          this.topic.id
+          this.topic.personalized_snapshot
+        }}
       >
         <DMenu
           class="btn-flat personalized-feed-options"

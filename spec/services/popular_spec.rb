@@ -17,6 +17,7 @@ RSpec.describe PersonalizedFeed::Feed::Popular do
   describe ".call" do
     it "returns eligible topics by descending hot score" do
       Fabricate(:topic_with_op)
+      Fabricate.times(2, :post_action, post: hottest.first_post)
 
       expect(described_class.call(user)).to eq(
         [hottest, warm, cool].map { |topic| { topic_id: topic.id, source: "popular" } },
@@ -42,6 +43,40 @@ RSpec.describe PersonalizedFeed::Feed::Popular do
           { topic_id: hottest.id, source: "popular" },
         ],
       )
+    end
+
+    it "finds recent followed topics before they have hot scores and omits muted interests" do
+      TopicHotScore.delete_all
+      category = Fabricate(:category)
+      tag = Fabricate(:tag)
+      hottest.update!(category:)
+      warm.tags << tag
+      cool.update!(category:, last_posted_at: 45.days.ago)
+      TagUser.change(user.id, tag.id, TagUser.notification_levels[:tracking])
+      CategoryUser.set_notification_level_for_category(
+        user,
+        CategoryUser.notification_levels[:watching],
+        category.id,
+      )
+
+      expect(described_class.call(user)).to contain_exactly(
+        { topic_id: hottest.id, source: "followed" },
+        { topic_id: warm.id, source: "followed" },
+      )
+      TopicUser.change(user.id, warm.id, notification_level: TopicUser.notification_levels[:muted])
+      expect(described_class.call(user, except: [hottest.id])).to be_empty
+    end
+
+    it "makes room for new discoveries after an exposure or a request for fewer similar topics" do
+      PersonalizedFeed::Feedback.create!(user:, topic: hottest, affinity: -1)
+      PersonalizedFeed::State.write(
+        user.id,
+        "exposures",
+        { warm.id => { count: 2, at: Time.current.to_i } },
+      )
+      expect(described_class.call(user).pluck(:topic_id)).to eq([cool.id, warm.id, hottest.id])
+      freeze_time(8.days.from_now)
+      expect(described_class.call(user).pluck(:topic_id)).to eq([warm.id, cool.id, hottest.id])
     end
 
     it "treats a tracked tag as followed only for readers who can see it" do

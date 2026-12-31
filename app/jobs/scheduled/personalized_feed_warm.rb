@@ -6,6 +6,7 @@ module Jobs
 
     def execute(_args)
       PersonalizedFeed::Feed::Scheduler.dispatch
+      PersonalizedFeed::Feed::TopicWindow.enqueue
     end
   end
 end

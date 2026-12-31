@@ -7,11 +7,11 @@ export default class PersonalizedRoute extends DiscourseRoute {
   @service topicTrackingState;
 
   async afterModel(model) {
-    // A failed status request must not hide an otherwise usable feed.
-    const preferences = await ajax("/personalized-feed/status.json").catch(
-      () => null
-    );
-    model.set("personalizedFeedPreferences", preferences);
+    // Older app servers may still omit the first-page status during a rollout.
+    const status =
+      model.topic_list?.personalized_feed_status ??
+      (await ajax("/personalized-feed/status.json").catch(() => null));
+    model.set("personalizedFeedStatus", status);
   }
 
   model() {

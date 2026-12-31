@@ -64,8 +64,8 @@ module PersonalizedFeed
       scope
     end
 
-    def self.age_days(last_posted_at, created_at)
-      [(Time.current - (last_posted_at || created_at)) / 1.day, 0].max
+    def self.age_days(last_posted_at)
+      [(Time.current - last_posted_at) / 1.day, 0].max
     end
 
     def self.multiplier(age_days)
@@ -74,8 +74,18 @@ module PersonalizedFeed
     end
 
     def self.counter(last_posted_at)
-      age = age_days(last_posted_at, nil)
+      age = age_days(last_posted_at)
       AGE_COUNTERS[[30, 180, 365].index { |days| age <= days } || 3]
+    end
+
+    # A newly published topic can still be awaiting its vector or its
+    # first shared likes. Retry empty searches at the empty-pool interval.
+    def self.cached_neighbors(key)
+      result = Discourse.cache.read(key)
+      return result if result
+      result = with_timeout { yield }
+      Discourse.cache.write(key, result, expires_in: result.fetch(:ids).empty? ? 5.minutes : 1.hour)
+      result
     end
 
     def self.with_timeout

@@ -57,7 +57,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
       topic_id: topic.id,
       msecs: 10_000,
     )
-    PersonalizedFeed::Semantic::Neighbors
+    semantic_provider
       .stubs(:call)
       .with do |candidate, options|
         next false if options
@@ -69,7 +69,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
         true
       end
       .returns([])
-    PersonalizedFeed::Semantic::Neighbors.stubs(:call).with(topic, mode: :archive).returns([])
+    semantic_provider.stubs(:call).with(topic, mode: :archive).returns([])
     described_class.call(user)
     expect(PersonalizedFeed::State.read(user.id, "pending")[topic.id.to_s.to_sym][:msecs]).to eq(
       20_000,
@@ -85,7 +85,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
       topic_id: topic.id,
       msecs: 10_000,
     )
-    PersonalizedFeed::Semantic::Neighbors
+    semantic_provider
       .stubs(:call)
       .with do
         PersonalizedFeed::State.invalidate(user.id)
@@ -96,6 +96,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
     expect(PersonalizedFeed::UserState.find_by(user_id: user.id)&.inventory).to be_nil
     expect(PersonalizedFeed::UserState.find_by(user_id: user.id)&.profile.presence).to be_nil
   end
+
   it "fences publication after worker lease loss without releasing another owner's lock" do
     PersonalizedFeed::State.enable_processing(user)
     PersonalizedFeed::Activity::RecordReading.call(
@@ -104,7 +105,7 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
       msecs: 10_000,
     )
     lock_key = "pf:v5:prepare:#{user.id}"
-    PersonalizedFeed::Semantic::Neighbors
+    semantic_provider
       .stubs(:call)
       .with do
         Discourse.redis.set(lock_key, "replacement", ex: 120)
@@ -140,14 +141,18 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
 
   it "preserves a usable pool across feedback while fencing an in-flight publication" do
     PersonalizedFeed::State.enable_processing(user)
-    previous_inventory = { candidates: [], model: "test-model", prepared_at: 1.hour.ago.to_i }
+    previous_inventory = {
+      candidates: [],
+      model: PersonalizedFeed::Feed::Retrieval.model_key,
+      prepared_at: 1.hour.ago.to_i,
+    }
     store_inventory(user.id, previous_inventory)
     PersonalizedFeed::Activity::RecordReading.call(
       user_id: user.id,
       topic_id: topic.id,
       msecs: 10_000,
     )
-    PersonalizedFeed::Semantic::Neighbors
+    semantic_provider
       .stubs(:call)
       .with do
         PersonalizedFeed::Feed::Snapshot.invalidate(user.id)
@@ -157,8 +162,9 @@ RSpec.describe PersonalizedFeed::Feed::Prepare do
 
     described_class.call(user)
 
-    expect(described_class.inventory(user)).to eq(previous_inventory)
-    expect(described_class.refresh_needed?(user.id, previous_inventory)).to eq(true)
+    inventory = described_class.inventory(user)
+    expect(inventory).to include(previous_inventory)
+    expect(described_class.refresh_needed?(inventory)).to eq(true)
   end
 end
 
@@ -206,8 +212,8 @@ RSpec.describe PersonalizedFeed::State do
   end
 
   it "uses namespaced aggregate visitor keys with expiration" do
-    PersonalizedFeed::Feed::Metrics.record(user.id, sessions: 1)
-    key = "pf:v4:visitors:#{Date.current.iso8601}"
+    PersonalizedFeed::Feed::Metrics.record(user.id, visits: 1)
+    key = "pf:v5:visitors:#{Date.current.iso8601}"
     expect(Discourse.redis.exists?(key)).to eq(true)
     expect(Discourse.redis.ttl(key)).to be > 0
     expect(PersonalizedFeed::Feed::Metrics.summary[:users]).to eq(1)

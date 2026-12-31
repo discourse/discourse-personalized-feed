@@ -1,114 +1,170 @@
-import { concat } from "@ember/helper";
-import DResponsiveTable from "discourse/ui-kit/d-responsive-table";
-import { i18n } from "discourse-i18n";
+import Component from "@glimmer/component";
+import { tracked } from "@glimmer/tracking";
+import { action } from "@ember/object";
+import { service } from "@ember/service";
+import DSegmentedControl from "discourse/components/d-segmented-control";
+import { ajax } from "discourse/lib/ajax";
+import { eq } from "discourse/truth-helpers";
+import DEmptyState from "discourse/ui-kit/d-empty-state";
+import DPageSubheader from "discourse/ui-kit/d-page-subheader";
+import DStatTiles from "discourse/ui-kit/d-stat-tiles";
+import { count, label, percent, ratio } from "../lib/personalized-feed-format";
+import PersonalizedFeedReport from "./personalized-feed-report";
+import PersonalizedFeedTrend from "./personalized-feed-trend";
 
-export default <template>
-  <section class="personalized-feed-admin">
-    <h2>{{i18n "personalized_feed.admin.title"}}</h2>
-    <p>{{i18n "personalized_feed.admin.description"}}</p>
-    {{#unless @model.embeddings_available}}<p class="alert alert-warning">{{i18n
-          "personalized_feed.admin.embeddings_unavailable"
-        }}</p>{{/unless}}
-    {{#if @model.health.last_error}}<p class="alert alert-warning">{{i18n
-          "personalized_feed.admin.retrieval_error"
-        }}
-        {{@model.health.last_error}}</p>{{/if}}
-    <dl>
-      <dt>{{i18n "personalized_feed.admin.sessions"}}</dt><dd
-      >{{@model.sessions}}</dd>
-      <dt>{{i18n "personalized_feed.admin.personalized_availability"}}</dt>
-      <dd>{{i18n
-          "personalized_feed.admin.ratio"
-          numerator=@model.eligible_personalized_visits
-          denominator=@model.measured_visits
-        }}</dd>
-      <dt>{{i18n "personalized_feed.admin.personalized_first_page"}}</dt>
-      <dd>{{i18n
-          "personalized_feed.admin.ratio"
-          numerator=@model.personalized_first_page_topics
-          denominator=@model.first_page_topics
-        }}</dd>
-      <dt>{{i18n "personalized_feed.admin.served"}}</dt><dd
-      >{{@model.served}}</dd>
-      <dt>{{i18n "personalized_feed.admin.exposed"}}</dt><dd
-      >{{@model.exposed}}</dd>
-      <dt>{{i18n "personalized_feed.admin.opened"}}</dt><dd
-      >{{@model.opened}}</dd>
-      <dt>{{i18n "personalized_feed.admin.users"}}</dt><dd>{{@model.users}}</dd>
-    </dl>
-    {{#if @model.by_method}}
-      <h3>{{i18n "personalized_feed.admin.methods_title"}}</h3>
-      <p>{{i18n "personalized_feed.admin.methods_description"}}</p>
-      {{! DResponsiveTable supplies the table role for these rows. }}
-      {{! template-lint-disable require-context-role }}
-      <DResponsiveTable
-        @ariaLabel={{i18n "personalized_feed.admin.methods_title"}}
-        @className="personalized-feed-admin__methods"
-      >
-        <:header>
-          <div class="directory-table__row" role="row">
-            <div class="directory-table__column-header" role="columnheader">
-              {{i18n "personalized_feed.admin.method"}}
-            </div>
-            <div class="directory-table__column-header" role="columnheader">
-              {{i18n "personalized_feed.admin.visits_with_matches"}}
-            </div>
-            <div class="directory-table__column-header" role="columnheader">
-              {{i18n "personalized_feed.admin.topics_with_contribution"}}
-            </div>
-            <div class="directory-table__column-header" role="columnheader">
-              {{i18n "personalized_feed.admin.empty_visits"}}
-            </div>
-            <div class="directory-table__column-header" role="columnheader">
-              {{i18n "personalized_feed.admin.opens_and_exposures"}}
-            </div>
-            <div class="directory-table__column-header" role="columnheader">
-              {{i18n "personalized_feed.admin.preparations"}}
-            </div>
-          </div>
-        </:header>
-        <:body>
-          {{#each-in @model.by_method as |method counts|}}
-            <div
-              class="directory-table__row"
-              data-recommendation-method={{method}}
-              role="row"
-            >
-              <div class="directory-table__cell" role="rowheader">
-                {{i18n (concat "personalized_feed.admin.methods." method)}}
-              </div>
-              <div class="directory-table__cell" role="cell">
-                {{i18n
-                  "personalized_feed.admin.ratio"
-                  numerator=counts.eligible_visits
-                  denominator=counts.visits
-                }}
-              </div>
-              <div class="directory-table__cell" role="cell">
-                {{i18n
-                  "personalized_feed.admin.ratio"
-                  numerator=counts.personalized_topics
-                  denominator=counts.first_page_topics
-                }}
-              </div>
-              <div class="directory-table__cell" role="cell">
-                {{counts.empty_visits}}
-              </div>
-              <div class="directory-table__cell" role="cell">
-                {{i18n
-                  "personalized_feed.admin.ratio"
-                  numerator=counts.opened
-                  denominator=counts.exposed
-                }}
-              </div>
-              <div class="directory-table__cell" role="cell">
-                {{counts.preparations}}
-              </div>
-            </div>
-          {{/each-in}}
-        </:body>
-      </DResponsiveTable>
-      {{! template-lint-enable require-context-role }}
-    {{/if}}
-  </section>
-</template>
+export default class PersonalizedFeedAdmin extends Component {
+  @service a11y;
+
+  @tracked view = "overview";
+  @tracked result;
+  @tracked requestedPeriod;
+  @tracked error;
+  @tracked loading = false;
+
+  views = ["overview", "composition", "operations"].map((value) => ({
+    value,
+    label: label(value),
+  }));
+
+  periods = [7, 28].map((days) => ({
+    value: String(days),
+    label: label("days", { count: days }),
+  }));
+
+  get report() {
+    return this.result ?? this.args.model;
+  }
+
+  get period() {
+    return this.requestedPeriod ?? String(this.report.days);
+  }
+
+  get range() {
+    const data = this.report.daily;
+    if (!data?.length) {
+      return label("description");
+    }
+    return label("range", {
+      start: moment.utc(data[0].day).format("ll"),
+      end: moment.utc(data.at(-1).day).format("ll"),
+    });
+  }
+
+  get tiles() {
+    const data = this.report;
+    return [
+      { key: "visits", value: data.visits },
+      { key: "users", value: data.users },
+      {
+        key: "ready",
+        // Earlier DStatTiles displays the count and ignores formattedValue.
+        value: data.ready_visits,
+        formattedValue: percent(data.ready_visits, data.visits),
+        ratio: ratio(data.ready_visits, data.visits),
+      },
+      { key: "discovery_reads", value: data.discovery_reads },
+    ].map((tile) => ({
+      ...tile,
+      formattedValue: tile.formattedValue ?? count(tile.value),
+      label: label(tile.key),
+      tooltip: label(`${tile.key}_help`, {
+        ratio: tile.ratio,
+        rate: tile.formattedValue,
+      }),
+    }));
+  }
+
+  @action
+  switchView(view) {
+    this.view = view;
+  }
+
+  @action
+  async switchPeriod(days) {
+    if (this.loading) {
+      return;
+    }
+    this.loading = true;
+    this.requestedPeriod = days;
+    this.error = null;
+    try {
+      this.result = await ajax("/admin/personalized-feed.json", {
+        data: { days },
+      });
+      this.a11y.announce(this.range, "polite");
+    } catch {
+      this.error = label("load_error");
+    } finally {
+      this.requestedPeriod = null;
+      this.loading = false;
+    }
+  }
+
+  <template>
+    <section
+      class="personalized-feed-admin"
+      aria-busy={{if this.loading "true" "false"}}
+    >
+      <DPageSubheader
+        @titleLabel={{label "insights"}}
+        @descriptionLabel={{this.range}}
+      />
+      <div class="personalized-feed-admin__controls">
+        <DSegmentedControl
+          class="personalized-feed-admin__views"
+          @items={{this.views}}
+          @label="personalized_feed.admin.view"
+          @name="personalized-feed-report"
+          @onSelect={{this.switchView}}
+          @size="small"
+          @value={{this.view}}
+        />
+        <DSegmentedControl
+          class="personalized-feed-admin__periods"
+          @items={{this.periods}}
+          @label="personalized_feed.admin.period"
+          @name="personalized-feed-period"
+          @onSelect={{this.switchPeriod}}
+          @size="small"
+          @value={{this.period}}
+          disabled={{this.loading}}
+        />
+      </div>
+      {{#if this.error}}
+        <p class="alert alert-error" role="alert">{{this.error}}</p>
+      {{/if}}
+      {{#if this.report.health.last_error}}
+        <p class="alert alert-warning">{{label "recent_failure"}}</p>
+      {{/if}}
+      {{#if this.report.visits}}
+        <DStatTiles as |tiles|>
+          {{#each this.tiles key="key" as |tile|}}
+            <tiles.Tile
+              @label={{tile.label}}
+              @value={{tile.value}}
+              @formattedValue={{tile.formattedValue}}
+              @tooltip={{tile.tooltip}}
+            />
+          {{/each}}
+        </DStatTiles>
+        {{#if (eq this.view "overview")}}
+          {{#if this.report.daily.length}}
+            <PersonalizedFeedTrend @days={{this.report.daily}} />
+          {{/if}}
+        {{/if}}
+        <PersonalizedFeedReport @model={{this.report}} @view={{this.view}} />
+      {{else if (eq this.view "operations")}}
+        <PersonalizedFeedReport @model={{this.report}} @view={{this.view}} />
+      {{else}}
+        <DEmptyState
+          @title={{label "empty_title"}}
+          @body={{label
+            "empty_body"
+            eligible=(count this.report.eligible_users)
+          }}
+        />
+      {{/if}}
+      <p class="personalized-feed-admin__retention">{{label "retention"}}</p>
+    </section>
+  </template>
+}

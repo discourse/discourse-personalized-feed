@@ -11,45 +11,40 @@ module PersonalizedFeed
       MIN_SUPPORT = 2
       SUPPORT_PRIOR = 3
 
-      def self.available?
-        true
-      end
-
       def self.model_key
-        "collaborative:v1"
+        "collaborative:v2"
       end
 
-      def self.call(topic, mode: :recent)
-        return [] unless topic && TopicScope.eligible.where(id: topic.id).exists?
-
+      # The feed evaluates all seeds and candidates in bulk. Never serve
+      # these shared cache entries directly, as permissions can change.
+      def self.cached_ids(topic, mode: :recent)
         budgets = mode == :recent ? TopicActivity.budgets : [LIMIT]
         key =
           "pf:neighbors:#{model_key}:#{TopicActivity.cache_key}:#{mode}:#{budgets.join("-")}:#{topic.id}"
-        ids =
-          Discourse
-            .cache
-            .fetch(key, expires_in: 1.hour) do
-              TopicActivity.with_timeout { related_topic_ids(topic.id, mode, budgets) }
-            end
-
-        # Visibility and exclusions can change during the shared cache's lifetime.
-        eligible_ids = TopicScope.eligible.where(id: ids).pluck(:id).to_set
-        ids.select { |id| eligible_ids.include?(id) }
+        TopicActivity
+          .cached_neighbors(key) { { ids: related_topic_ids(topic.id, mode, budgets) } }
+          .fetch(:ids)
       end
 
       def self.related_topic_ids(seed_id, mode, budgets)
-        activity_scope = TopicScope.eligible
-        activity_scope = TopicActivity.in_band(activity_scope, 0, 365) if mode == :recent
-        activity_scope = TopicActivity.in_band(activity_scope, 365, nil) if mode == :archive
+        # Probe the primary key for just the distinct topics in these
+        # histories. Joining against the full public catalog can scan it
+        # once per seed. Keep all ages in the liker breadth denominator.
+        visible_topics =
+          TopicScope
+            .eligible
+            .where("topics.id = ANY(ARRAY(SELECT DISTINCT topic_id FROM histories))")
+            .select("topics.id, topics.like_count, #{TopicActivity::SQL} AS activity")
+        activity_filter =
+          case mode
+          when :recent
+            "AND activity >= :year_cutoff"
+          when :archive
+            "AND activity < :year_cutoff"
+          end
         band =
           if mode == :recent
-            <<~SQL
-              CASE
-                WHEN #{TopicActivity::SQL} >= :recent_cutoff THEN 0
-                WHEN #{TopicActivity::SQL} >= :middle_cutoff THEN 1
-                ELSE 2
-              END
-            SQL
+            "CASE WHEN activity >= :recent_cutoff THEN 0 WHEN activity >= :middle_cutoff THEN 1 ELSE 2 END"
           else
             "0"
           end
@@ -93,23 +88,23 @@ module PersonalizedFeed
               ORDER BY post_actions.created_at DESC, post_actions.id DESC
               LIMIT #{HISTORY_LIMIT}
             ) history
+          ), visible_topics AS MATERIALIZED (
+            #{visible_topics.to_sql}
           ), interests AS (
-            SELECT DISTINCT histories.user_id, histories.topic_id
-            FROM histories
-            WHERE histories.topic_id IN (#{TopicScope.eligible_ids.to_sql})
+            SELECT DISTINCT histories.user_id, histories.topic_id FROM histories
           ), weighted_interests AS (
-            SELECT topic_id, 1.0 / SQRT(COUNT(*) OVER (PARTITION BY user_id)) AS weight
+            SELECT topic_id, like_count, activity,
+              1.0 / SQRT(COUNT(*) OVER (PARTITION BY user_id)) AS weight
             FROM interests
+            JOIN visible_topics ON visible_topics.id = interests.topic_id
           ), scores AS (
-            SELECT topics.id AS topic_id,
-              SUM(weight) / SQRT(GREATEST(topics.like_count, COUNT(*))) *
+            SELECT topic_id,
+              SUM(weight) / SQRT(GREATEST(like_count, COUNT(*))) *
                 COUNT(*) / (COUNT(*) + #{SUPPORT_PRIOR}.0) AS score,
               #{band} AS band
             FROM weighted_interests
-            JOIN topics ON topics.id = weighted_interests.topic_id
-            WHERE topics.id != :seed_id
-              AND topics.id IN (#{activity_scope.select(:id).to_sql})
-            GROUP BY topics.id
+            WHERE topic_id != :seed_id #{activity_filter}
+            GROUP BY topic_id, like_count, activity
             HAVING COUNT(*) >= #{MIN_SUPPORT}
           ), ranked AS (
             SELECT topic_id, score, band,
@@ -128,6 +123,7 @@ module PersonalizedFeed
           regular: Post.types[:regular],
           recent_cutoff: 30.days.ago,
           middle_cutoff: 180.days.ago,
+          year_cutoff: 365.days.ago,
         )
       end
       private_class_method :related_topic_ids
