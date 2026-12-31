@@ -59,9 +59,11 @@ group's access blocks the service. It does not immediately erase saved preferenc
 
 1. An actual feed visit, explicit retry or dispatched warm-up enables processing for
    24 hours. An offer in the warm queue alone has no such effect.
-2. The narrow `PostTiming.process_timings` prepend runs after core processing. It takes the
-   lesser of topic time and the sum of surviving nonnegative post times, at most 60
-   seconds per callback. Reading updates a Redis buffer capped at five minutes per topic.
+2. After core processes post timings, the plugin checks the reader's processing window.
+   For active readers it looks up the highest post number visible to their role once
+   per batch. Only the first timing for each in-range post counts. Reading credit is
+   capped by topic time, account age and 60 seconds per batch. The Redis buffer holds
+   up to five minutes per topic.
    This path enqueues no work and writes no plugin SQL. An error is logged without
    breaking core read tracking. The callback can temporarily buffer IDs of nonpublic
    and excluded topics. Profile construction checks public eligibility before use.

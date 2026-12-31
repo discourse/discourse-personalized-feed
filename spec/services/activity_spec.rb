@@ -90,6 +90,20 @@ RSpec.describe PersonalizedFeed::Activity::RecordReading do
     ).to be_empty
   end
 
+  it "counts only the first timing for a valid post in a batch" do
+    PersonalizedFeed::State.enable_processing(user)
+    PostTiming.process_timings(user, topic.id, 60_000, [[1, 8000], [1, 54_000], [900, 60_000]])
+    expect(buffer[topic.id.to_s.to_sym][:msecs]).to eq(8000)
+  end
+
+  it "limits reading credit to the age of a new account" do
+    freeze_time
+    user.update_column(:created_at, 5.seconds.ago)
+    PersonalizedFeed::State.enable_processing(user)
+    PostTiming.process_timings(user, topic.id, 60_000, [[1, 60_000]])
+    expect(buffer[topic.id.to_s.to_sym][:msecs]).to eq(5000)
+  end
+
   it "rescues eligibility failures after core reading is saved" do
     PersonalizedFeed.stubs(:enabled_for?).raises(StandardError, "eligibility failed")
     Discourse.expects(:warn_exception).with(
